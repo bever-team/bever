@@ -13,6 +13,7 @@ This document is for contributors. The user documentation lives at [bever.dev](h
 4. **What compiles is what runs.** Unknown and planned constructs are errors, never silently dropped.
 5. **Projects own their code.** `bever new` creates a normal client and server that reference Bever packages. Generated application source is not the architecture; the semantic model is.
 6. **Implementation agnostic.** The language does not assume a UI framework, database, or hosting stack. The default stack (ASP.NET Core, SQLite, Nuxt) is one implementation of the contract.
+7. **Direct, never a workaround.** Every business requirement has a direct expression in the language. If a scenario can only be met through a side effect, a duplicated field, a convention, or project code that patches the gap (for example copying an owner onto a child record to scope it, or letting a client write a status it should only reach through a decision), the language is missing a construct. Add the construct; do not document the workaround, and do not ship a feature whose intended use depends on one.
 
 ## The pipeline
 
