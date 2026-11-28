@@ -5,10 +5,10 @@ namespace Bever.Model;
 public sealed class BeverModel
 {
     /// <summary>The Bever language version this model was compiled from.</summary>
-    public const string LanguageVersion = "0.6";
+    public const string LanguageVersion = "0.7";
 
     /// <summary>The semantic model contract version. Runtimes accept exactly this version.</summary>
-    public const string ModelVersion = "0.10";
+    public const string ModelVersion = "0.11";
 
     public BeverModel()
     {
@@ -556,7 +556,8 @@ public sealed class ActionModel
         IReadOnlyList<AuthorizationModel> authorizations,
         OrderByModel? orderBy,
         IReadOnlyList<ReferencePathModel>? searchBy = null,
-        string? name = null)
+        string? name = null,
+        TransitionModel? transition = null)
     {
         Verb = verb;
         Entity = entity;
@@ -565,6 +566,7 @@ public sealed class ActionModel
         Authorizations = authorizations.ToList();
         OrderBy = orderBy;
         SearchBy = searchBy?.ToList();
+        Transition = transition;
     }
 
     [JsonPropertyOrder(1)]
@@ -587,6 +589,34 @@ public sealed class ActionModel
 
     [JsonPropertyOrder(7)]
     public List<ReferencePathModel>? SearchBy { get; set; }
+
+    /// <summary>For verb <c>Transition</c>: the state field it moves, from which states, and to which.</summary>
+    [JsonPropertyOrder(8)]
+    public TransitionModel? Transition { get; set; }
+}
+
+/// <summary>Moves a <c>State</c> field from one of <see cref="From"/> to <see cref="To"/>; the only way the field changes.</summary>
+public sealed class TransitionModel
+{
+    public TransitionModel()
+    {
+    }
+
+    public TransitionModel(ReferencePathModel field, IReadOnlyList<string> from, string to)
+    {
+        Field = field;
+        From = from.ToList();
+        To = to;
+    }
+
+    [JsonPropertyOrder(1)]
+    public ReferencePathModel? Field { get; set; }
+
+    [JsonPropertyOrder(2)]
+    public List<string> From { get; set; } = [];
+
+    [JsonPropertyOrder(3)]
+    public string To { get; set; } = string.Empty;
 }
 
 public sealed class AuthorizationModel

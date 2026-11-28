@@ -9,8 +9,8 @@ public sealed class BeverRuntimeTests
     {
         var runtime = new BeverRuntime(new BeverModel
         {
-            BeverLanguageVersion = "0.6",
-            SemanticModelVersion = "0.10",
+            BeverLanguageVersion = "0.7",
+            SemanticModelVersion = "0.11",
             Entities = [new EntityModel { Name = "SalesOrder" }]
         });
 
@@ -23,8 +23,8 @@ public sealed class BeverRuntimeTests
     {
         var model = new BeverModel
         {
-            BeverLanguageVersion = "0.6",
-            SemanticModelVersion = "0.10",
+            BeverLanguageVersion = "0.7",
+            SemanticModelVersion = "0.11",
             Entities =
             [
                 new EntityModel { Name = "Product" },
@@ -40,8 +40,8 @@ public sealed class BeverRuntimeTests
     {
         var runtime = new BeverRuntime(new BeverModel
         {
-            BeverLanguageVersion = "0.6",
-            SemanticModelVersion = "0.10",
+            BeverLanguageVersion = "0.7",
+            SemanticModelVersion = "0.11",
             Entities = [new EntityModel { Name = "Product" }],
             Actions = [new ActionModel { Verb = "Read", Entity = "Product" }]
         });
@@ -90,8 +90,8 @@ public sealed class BeverRuntimeTests
 
     private static BeverModel CreateModel(params ActionModel[] actions) => new()
     {
-        BeverLanguageVersion = "0.6",
-        SemanticModelVersion = "0.10",
+        BeverLanguageVersion = "0.7",
+        SemanticModelVersion = "0.11",
         Entities = [new EntityModel { Name = "Product" }],
         Actions = actions.ToList()
     };

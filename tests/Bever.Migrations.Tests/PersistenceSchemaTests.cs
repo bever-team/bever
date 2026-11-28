@@ -73,6 +73,21 @@ public sealed class PersistenceSchemaTests
     }
 
     [Fact]
+    public void StateFieldsAreStoredExactlyLikeEnums()
+    {
+        var asEnum = new PersistenceSchemaProjector().Project(Compile("""
+        Entity Claim
+            Field Status Enum(Draft, Submitted) = Draft
+        """));
+        var asState = new PersistenceSchemaProjector().Project(Compile("""
+        Entity Claim
+            Field Status State(Draft, Submitted) = Draft
+        """));
+
+        Assert.Equal(SchemaJson.Hash(asEnum), SchemaJson.Hash(asState));
+    }
+
+    [Fact]
     public void IdentityActivationAloneDoesNotChangePersistenceSchemaHash()
     {
         var withoutIdentity = new PersistenceSchemaProjector().Project(Compile("""

@@ -14,7 +14,7 @@ public sealed class BeverParser
     // Planned language features that are reserved but not implemented yet. Rule is implemented on entities only.
     private static readonly HashSet<string> PlannedKeywords = new(StringComparer.Ordinal)
     {
-        "Aggregate", "Approval", "Audit", "Computed", "Notify", "On", "Query", "Rule", "Schedule", "Seed", "State", "Transition", "When"
+        "Aggregate", "Approval", "Audit", "Computed", "Notify", "On", "Query", "Rule", "Schedule", "Seed", "When"
     };
 
     public CompilationUnitSyntax Parse(SourceText source)
@@ -131,7 +131,9 @@ public sealed class BeverParser
                     continue;
                 }
 
-                diagnostics.Report("BEV0003", DiagnosticSeverity.Error, Unsupported(trimmed, "declaration", "Import, Entity, Identity, Role, or Action"), span);
+                diagnostics.Report("BEV0003", DiagnosticSeverity.Error, trimmed.Split(' ', 2)[0] == "Transition"
+                    ? "A transition belongs to an action: 'Action Submit <Entity>' with an indented 'Transition Status Draft -> Submitted'."
+                    : Unsupported(trimmed, "declaration", "Import, Entity, Identity, Role, or Action"), span);
                 members.Add(new UnknownTopLevelMemberSyntax(trimmed, span));
                 insideUnknownTopLevelBlock = true;
                 continue;
@@ -400,7 +402,12 @@ public sealed class BeverParser
             return new SearchByClauseSyntax(text.Length == "SearchBy".Length ? string.Empty : text["SearchBy ".Length..].Trim(), span);
         }
 
-        diagnostics.Report("BEV0009", DiagnosticSeverity.Error, Unsupported(text, "action member", "By, OrderBy, or SearchBy"), span);
+        if (text == "Transition" || text.StartsWith("Transition ", StringComparison.Ordinal))
+        {
+            return new TransitionClauseSyntax(text["Transition".Length..].Trim(), span);
+        }
+
+        diagnostics.Report("BEV0009", DiagnosticSeverity.Error, Unsupported(text, "action member", "By, OrderBy, SearchBy, or Transition"), span);
         return new UnknownActionMemberSyntax(text, span);
     }
 
@@ -416,6 +423,12 @@ public sealed class BeverParser
         if (text == "Rule" || text.StartsWith("Rule ", StringComparison.Ordinal))
         {
             return new RuleDeclarationSyntax(text["Rule".Length..].Trim(), span);
+        }
+
+        if (text == "State" || text.StartsWith("State ", StringComparison.Ordinal))
+        {
+            diagnostics.Report("BEV0004", DiagnosticSeverity.Error, "A state is a field: 'Field Status State(Draft, Submitted) = Draft'. Transitions are actions: 'Action Submit <Entity>' with 'Transition Status Draft -> Submitted'.", span);
+            return new UnknownEntityMemberSyntax(text, span);
         }
 
         if (!text.StartsWith("Field ", StringComparison.Ordinal))

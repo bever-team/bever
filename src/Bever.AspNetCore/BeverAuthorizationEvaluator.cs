@@ -96,7 +96,8 @@ internal sealed class BeverAuthorizationEvaluator(IHttpContextAccessor httpConte
             return BeverAuthorizationDecision.Forbid;
         }
 
-        var canUseDirectGrant = action.Action != BeverEntityAction.Read || recordId is not null;
+        // Limitation: grants name CRUD actions only; transitions are allowed by their By rules and Administrators.
+        var canUseDirectGrant = (action.Action != BeverEntityAction.Read || recordId is not null) && action.Action != BeverEntityAction.Transition;
         if (await identities.IsAdministratorAsync(identity.Id, cancellationToken).ConfigureAwait(false) ||
             (canUseDirectGrant && await identities.HasDirectGrantAsync(identity.Id, action.Entity, action.Action, recordId, cancellationToken).ConfigureAwait(false)))
         {

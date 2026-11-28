@@ -193,12 +193,12 @@ internal sealed class RuleSemanticBuilder
         var rightField = FieldOf(right);
 
         // An enum option wins over a field of the same name: 'Status = Open' compares with the option.
-        if (leftField?.Type?.Kind == "Enum" && IsOption(leftField, right))
+        if (leftField?.Type?.Kind is "Enum" or "State" && IsOption(leftField, right))
         {
             rightField = null;
         }
 
-        if (rightField?.Type?.Kind == "Enum" && IsOption(rightField, left))
+        if (rightField?.Type?.Kind is "Enum" or "State" && IsOption(rightField, left))
         {
             leftField = null;
         }
@@ -309,13 +309,13 @@ internal sealed class RuleSemanticBuilder
             throw new RuleError($"Relationship field '{field.Name}' can only be compared with Null.");
         }
 
-        if (IsName(token) && field.Type!.Kind != "Enum")
+        if (IsName(token) && field.Type!.Kind is not ("Enum" or "State"))
         {
             throw new RuleError($"'{token}' is not a field of '{entity.Name}'.");
         }
 
         var literal = SemanticModelBuilder.ParseLiteral(token, field.Type!)
-            ?? throw new RuleError($"'{token}' is not a valid value for '{field.Name}'.{(field.Type!.Kind == "Enum" ? $" Use one of {string.Join(", ", field.Type.Options.Select(option => option.Name))}." : string.Empty)}");
+            ?? throw new RuleError($"'{token}' is not a valid value for '{field.Name}'.{(field.Type!.Kind is "Enum" or "State" ? $" Use one of {string.Join(", ", field.Type.Options.Select(option => option.Name))}." : string.Empty)}");
         return new ExpressionModel("Literal", literal: literal);
     }
 
@@ -335,6 +335,7 @@ internal sealed class RuleSemanticBuilder
         ("Primitive", "Int" or "Decimal" or "Money") => "Number",
         ("Primitive", "Text" or "Email" or "Phone" or "Url") => "Text",
         ("Primitive", { } name) => name,
+        ("State", _) => "Enum",
         (var kind, _) => kind
     };
 

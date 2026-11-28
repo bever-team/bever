@@ -13,6 +13,12 @@ public interface IBeverDatabaseProvider
 
     Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Patches the record only while <paramref name="stateField"/> holds one of <paramref name="from"/>, atomically, so two
+    /// transitions racing from the same state cannot both apply. Null when the record is missing, deleted, or in another state.
+    /// </summary>
+    Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken);
+
     Task<bool> DeleteAsync(BeverEntityContext entity, string id, string? actorId, CancellationToken cancellationToken);
 
     Task<BeverLookupResult> LookupAsync(BeverLookupRequest request, CancellationToken cancellationToken);

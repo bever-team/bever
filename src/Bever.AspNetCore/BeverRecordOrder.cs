@@ -15,7 +15,7 @@ internal static class BeverRecordOrder
         var type = read.Entity.Model.Fields.FirstOrDefault(candidate => candidate.Name == field)?.Type;
         var typeName = type?.Name;
         // Enums sort in declaration order (Low, Normal, High), not alphabetically.
-        var options = type?.Kind == "Enum" ? type.Options.Select(option => option.Name).ToList() : null;
+        var options = type?.Kind is "Enum" or "State" ? type.Options.Select(option => option.Name).ToList() : null;
         var key = field is null ? null : JsonNamingPolicy.CamelCase.ConvertName(field);
 
         return (left, right) =>

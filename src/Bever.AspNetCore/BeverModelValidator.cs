@@ -24,7 +24,7 @@ internal static class BeverModelValidator
         new(["Navigation", "ListingToolbar", "ListingRow", "DetailsToolbar"], StringComparer.Ordinal);
 
     private static readonly HashSet<string> ActionVerbs =
-        new(["Create", "Read", "Update", "Delete", "Pick"], StringComparer.Ordinal);
+        new(["Create", "Read", "Update", "Delete", "Pick", "Transition"], StringComparer.Ordinal);
 
     public static void Validate(BeverModel model, string modelPath)
     {
@@ -81,9 +81,14 @@ internal static class BeverModelValidator
                 Fail(modelPath, $"actions[{actionIndex}].entity", $"unknown entity '{action.Entity}'");
             }
 
-            if (action.Name is not null && (action.Verb != "Pick" || action.Name.Length == 0 || !char.IsLetter(action.Name[0]) || !action.Name.All(char.IsLetterOrDigit)))
+            if (action.Name is not null && (action.Verb is not ("Pick" or "Transition") || action.Name.Length == 0 || !char.IsAsciiLetter(action.Name[0]) || !action.Name.All(char.IsAsciiLetterOrDigit)))
             {
-                Fail(modelPath, $"actions[{actionIndex}].name", "only Pick actions may carry a picker name, and it must be an identifier");
+                Fail(modelPath, $"actions[{actionIndex}].name", "only Pick and Transition actions may carry a name, and it must be an identifier");
+            }
+
+            if ((action.Verb == "Transition") != (action.Transition is not null) || (action.Verb == "Transition" && action.Name is null))
+            {
+                Fail(modelPath, $"actions[{actionIndex}].transition", "a Transition action needs a name and a transition, and only it may have one");
             }
 
             if (action.Verb != "Read" && action.OrderBy is not null)
@@ -128,6 +133,7 @@ internal static class BeverModelValidator
                 {
                     "Primitive" => SupportedPrimitiveTypes.Contains(field.Type.Name ?? string.Empty),
                     "Enum" => field.Type.Options is { Count: > 0 },
+                    "State" => field.Type.Options is { Count: > 0 } && !field.Type.Nullable && field.DefaultValue?.Value is not null,
                     "Relationship" => true,
                     _ => false
                 };
@@ -166,6 +172,7 @@ internal static class BeverModelValidator
 
         ValidateActionAuthorizations(model, fieldsByEntity, modelPath);
         ValidateActionSearchBy(model, fieldsByEntity, modelPath);
+        ValidateTransitions(model, fieldsByEntity, modelPath);
         ValidatePickableForms(model, modelPath);
         ValidateTargetLabels(model, modelPath);
     }
@@ -403,6 +410,28 @@ internal static class BeverModelValidator
         }
     }
 
+    private static void ValidateTransitions(BeverModel model, Dictionary<string, Dictionary<string, FieldModel>> fieldsByEntity, string modelPath)
+    {
+        for (var actionIndex = 0; actionIndex < model.Actions.Count; actionIndex++)
+        {
+            if (model.Actions[actionIndex].Transition is not { } transition)
+            {
+                continue;
+            }
+
+            var path = $"actions[{actionIndex}].transition";
+            var fields = fieldsByEntity[model.Actions[actionIndex].Entity];
+            var states = transition.Field is { Segments: [var name] } && fields.TryGetValue(name, out var field) && field.Type?.Kind == "State"
+                ? field.Type.Options.Select(option => option.Name).ToHashSet(StringComparer.Ordinal)
+                : null;
+            if (states is null || transition.From is not { Count: > 0 } from || from.Distinct().Count() != from.Count ||
+                !from.All(states.Contains) || !states.Contains(transition.To) || from.Contains(transition.To))
+            {
+                Fail(modelPath, path, "a transition moves a State field of its entity from distinct states to another state");
+            }
+        }
+    }
+
     private static void ValidateActionSearchBy(BeverModel model, Dictionary<string, Dictionary<string, FieldModel>> fieldsByEntity, string modelPath)
     {
         for (var actionIndex = 0; actionIndex < model.Actions.Count; actionIndex++)
@@ -448,7 +477,7 @@ internal static class BeverModelValidator
         if (recordLabel.Length != 0)
         {
             var type = fields[recordLabel].Type;
-            var valid = type?.Kind == "Enum" ||
+            var valid = type?.Kind is "Enum" or "State" ||
                         (type?.Kind == "Primitive" && RecordLabelPrimitiveTypes.Contains(type.Name ?? string.Empty));
             if (!valid)
             {
@@ -522,6 +551,10 @@ internal static class BeverModelValidator
         if (experience.Fields is not null)
         {
             projectedFields = ValidateReferenceList(experience.Fields, fields.Keys, $"{path}.fields", modelPath);
+            if (projectedFields.Any(name => fields[name].Type?.Kind == "State"))
+            {
+                Fail(modelPath, $"{path}.fields", "a State field changes only through transitions and cannot be an input field");
+            }
         }
         else
         {
@@ -569,7 +602,7 @@ internal static class BeverModelValidator
     }
 
     private static bool IsSearchable(FieldTypeModel? type) =>
-        type?.Kind == "Enum" || (type?.Kind == "Primitive" && SearchablePrimitiveTypes.Contains(type.Name ?? string.Empty));
+        type?.Kind is "Enum" or "State" || (type?.Kind == "Primitive" && SearchablePrimitiveTypes.Contains(type.Name ?? string.Empty));
 
     private static void ValidateActionOverrides(BeverModel model, EntityModel entity, List<ActionPresentationOverrideModel>? overrides, string path, string modelPath)
     {
@@ -587,14 +620,15 @@ internal static class BeverModelValidator
         {
             var actionOverride = overrides[index];
             var actionName = actionOverride?.Action?.Name;
+            // Transitions are referenced by their name, the other actions by their verb.
             var declaredAction = declaredActions.FirstOrDefault(action =>
-                action.Verb != "Pick" && string.Equals(action.Verb, actionName, StringComparison.OrdinalIgnoreCase));
+                action.Verb != "Pick" && string.Equals(action.Verb == "Transition" ? action.Name : action.Verb, actionName, StringComparison.OrdinalIgnoreCase));
             if (string.IsNullOrWhiteSpace(actionName) || declaredAction is null)
             {
                 Fail(modelPath, $"{path}[{index}].action", $"action reference '{actionName}' is not declared for entity '{entity.Name}'");
             }
 
-            AddUnique(seen, declaredAction.Verb, $"{path}[{index}].action", modelPath);
+            AddUnique(seen, declaredAction.Name ?? declaredAction.Verb, $"{path}[{index}].action", modelPath);
             if (actionOverride!.Emphasis is not null && !Emphases.Contains(actionOverride.Emphasis))
             {
                 Fail(modelPath, $"{path}[{index}].emphasis", $"invalid emphasis '{actionOverride.Emphasis}'");
@@ -677,7 +711,7 @@ internal static class BeverModelValidator
     {
         "Create" => placement == "ListingToolbar",
         "Read" => placement is "Navigation" or "ListingRow" or "DetailsToolbar",
-        "Update" or "Delete" => placement is "ListingRow" or "DetailsToolbar",
+        "Update" or "Delete" or "Transition" => placement is "ListingRow" or "DetailsToolbar",
         _ => false
     };
 

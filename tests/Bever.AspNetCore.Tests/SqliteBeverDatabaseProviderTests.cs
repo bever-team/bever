@@ -300,8 +300,8 @@ public sealed class SqliteBeverDatabaseProviderTests
 
     private static BeverModel CreateModel() => new()
     {
-        BeverLanguageVersion = "0.6",
-        SemanticModelVersion = "0.10",
+        BeverLanguageVersion = "0.7",
+        SemanticModelVersion = "0.11",
         Identity = IdentityModel.Disabled(),
         Entities =
         [
@@ -322,15 +322,15 @@ public sealed class SqliteBeverDatabaseProviderTests
 
     private static BeverModel CreateIdentityModel() => new()
     {
-        BeverLanguageVersion = "0.6",
-        SemanticModelVersion = "0.10",
+        BeverLanguageVersion = "0.7",
+        SemanticModelVersion = "0.11",
         Identity = new IdentityModel(true, ["Login", "Logout", "Session"], new IdentitySummaryModel("Email"), [new IdentitySystemTargetModel("Identity", "SystemIdentity", new IdentityLookupModel("IdLabel", true, false))])
     };
 
     private static BeverModel CreateRegistrationModel() => new()
     {
-        BeverLanguageVersion = "0.6",
-        SemanticModelVersion = "0.10",
+        BeverLanguageVersion = "0.7",
+        SemanticModelVersion = "0.11",
         Identity = new IdentityModel(true, ["Login", "Logout", "Session", "Register"], new IdentitySummaryModel("Email"), [new IdentitySystemTargetModel("Identity", "SystemIdentity", new IdentityLookupModel("IdLabel", true, false))])
     };
 

@@ -66,6 +66,7 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Denied(authorizationDecision);
                     }
 
+                    BeverEntityRequestNormalizer.ApplyInitialStates(action.Entity, normalized);
                     var ruleErrors = validator.ValidateRules(action.Entity, normalized);
                     if (ruleErrors.Count > 0)
                     {
@@ -228,9 +229,86 @@ public static class BeverEndpointRouteBuilderExtensions
                 }).RequireCookieAntiforgery();
                 break;
 
+            case BeverEntityAction.Transition:
+                MapTransition(group, action, itemRoute);
+                break;
+
             default:
                 throw new InvalidOperationException($"Unsupported Bever action '{action.Action}'.");
         }
+    }
+
+    // POST /{entity}/{id}/{transition}: the only way a State field changes. Authorization comes before the state check,
+    // so a 409 never tells a caller anything about a record they may not transition.
+    private static void MapTransition(RouteGroupBuilder group, BeverActionContext action, string itemRoute)
+    {
+        var transition = action.Model.Transition!;
+        var stateField = action.Entity.Model.Fields.First(field => field.Name == transition.Field!.Segments[0]);
+        var stateName = BeverEntityRequestNormalizer.GetRequestFieldName(stateField);
+        group.MapPost($"{itemRoute}/{EntityRouteName.FromActionName(action.Model.Name!)}", async Task<IResult> (string id, HttpRequest request, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+        {
+            // No body or '{}', read by hand: a bound JSON body would make route matching skip requests without a JSON content type.
+            if (request.ContentLength > 0 && !await IsEmptyObjectBodyAsync(request, cancellationToken))
+            {
+                return Results.BadRequest(new { errors = new[] { new BeverEntityValidationError(string.Empty, "A transition takes no input.") } });
+            }
+
+            var earlyAuthorization = !NeedsCurrentRecord(action)
+                ? await authorization.AuthorizeDetailedAsync(action, id, null, null, cancellationToken)
+                : BeverAuthorizationDecision.Allow;
+            if (!earlyAuthorization.Allowed)
+            {
+                return Denied(earlyAuthorization);
+            }
+
+            var current = await database.GetAsync(action.Entity, id, cancellationToken);
+            if (current is null)
+            {
+                return Results.NotFound();
+            }
+
+            var authorizationDecision = await authorization.AuthorizeDetailedAsync(action, id, null, current, cancellationToken);
+            if (!authorizationDecision.Allowed)
+            {
+                return Denied(authorizationDecision);
+            }
+
+            var state = current[stateName]?.GetValue<string>();
+            if (state is null || !transition.From.Contains(state))
+            {
+                return InvalidTransition(action, state);
+            }
+
+            var values = new JsonObject { [stateName] = transition.To };
+            var updated = current.DeepClone().AsObject();
+            updated[stateName] = transition.To;
+            var ruleErrors = validator.ValidateRules(action.Entity, updated);
+            if (ruleErrors.Count > 0)
+            {
+                return Results.BadRequest(new { errors = ruleErrors });
+            }
+
+            ApplyActorFields(values, await authorization.GetLiveIdentityAsync(cancellationToken), created: false, modified: true, deleted: false);
+            var record = await database.TransitionAsync(action.Entity, id, stateField.Name, transition.From, values, cancellationToken);
+            if (record is null)
+            {
+                // Another request changed the state or deleted the record after it was read.
+                return InvalidTransition(action, null);
+            }
+
+            await references.AddLabelsAsync(action.Entity, [record], cancellationToken);
+            return Results.Ok(record);
+        }).RequireCookieAntiforgery();
+    }
+
+    private static IResult InvalidTransition(BeverActionContext action, string? state)
+    {
+        var transition = action.Model.Transition!;
+        var from = string.Join(" or ", transition.From);
+        var message = state is null
+            ? $"{action.Model.Name} needs the record to be {from}, and it changed meanwhile."
+            : $"{action.Model.Name} needs the record to be {from}, not {state}.";
+        return Results.Json(new { error = new { code = "InvalidTransition", message } }, statusCode: StatusCodes.Status409Conflict);
     }
 
     private static void MapLookup(RouteGroupBuilder group, BeverEntityContext entity)
@@ -946,6 +1024,6 @@ public static class BeverEndpointRouteBuilderExtensions
         }
 
         private static bool IsSearchable(FieldTypeModel? type) =>
-            type?.Kind == "Enum" || (type?.Kind == "Primitive" && type.Name is "Text" or "Email" or "Phone" or "Url");
+            type?.Kind is "Enum" or "State" || (type?.Kind == "Primitive" && type.Name is "Text" or "Email" or "Phone" or "Url");
     }
 }

@@ -352,6 +352,11 @@ public sealed class SemanticModelBuilder
             var (typeText, defaultText) = SplitDefaultValue(field.TypeText);
             var type = ParseFieldType(typeText, field.Span);
             var defaultValue = type is null || defaultText is null ? null : ParseDefaultValue(defaultText, type, field.Name, field.Span);
+            if (type?.Kind == "State" && defaultText is null)
+            {
+                diagnostics.Report("BEV3037", DiagnosticSeverity.Error, $"State field '{field.Name}' needs its initial state as the default, for example '= {type.Options[0].Name}'.", field.Span);
+            }
+
             fields.Add(new FieldModel(field.Name, type, defaultValue, field.Span));
         }
 
@@ -415,6 +420,21 @@ public sealed class SemanticModelBuilder
 
             ReportWhenNotVisible(entityName, actionSyntax.Span, entitiesByName);
 
+            if (actionSyntax.Members.OfType<TransitionClauseSyntax>().Any())
+            {
+                var transition = BuildTransitionAction(actionSyntax, verbText, entitiesByName[entityName], identityEnabled);
+                if (transition is not null && !actionKeys.Add($"Transition:{entityName}:{ToKebabCase(verbText)}"))
+                {
+                    diagnostics.Report("BEV2004", DiagnosticSeverity.Error, $"Duplicate action '{verbText} {entityName}'.", actionSyntax.Span);
+                }
+                else if (transition is not null)
+                {
+                    actions.Add(transition);
+                }
+
+                continue;
+            }
+
             // Clauses are checked once per declaration and apply to the verbs that accept them,
             // so 'Action Crud Task' may carry OrderBy and SearchBy for its Read.
             var verbs = ExpandActionVerbs(verbText, actionSyntax.Span).ToList();
@@ -456,6 +476,75 @@ public sealed class SemanticModelBuilder
         }
 
         return actions;
+    }
+
+    // 'Action Submit Claim' with 'Transition Status Draft, Rejected -> Submitted': a named action that is the only way the state field changes.
+    private ActionModel? BuildTransitionAction(ActionDeclarationSyntax actionSyntax, string name, EntityModel entity, bool identityEnabled)
+    {
+        var clauses = actionSyntax.Members.OfType<TransitionClauseSyntax>().ToList();
+        if (name is "Create" or "Read" or "Update" or "Delete" or "Pick" or "Crud" || !IsIdentifier(name))
+        {
+            diagnostics.Report("BEV2008", DiagnosticSeverity.Error, $"A transition is a named action such as 'Action Submit {entity.Name}'; '{name}' is not a valid transition name.", actionSyntax.Span);
+            return null;
+        }
+
+        foreach (var duplicate in clauses.Skip(1))
+        {
+            diagnostics.Report("BEV2008", DiagnosticSeverity.Error, "An action has one Transition.", duplicate.Span);
+        }
+
+        foreach (var clause in actionSyntax.Members.Where(member => member is OrderByClauseSyntax or SearchByClauseSyntax))
+        {
+            diagnostics.Report("BEV2008", DiagnosticSeverity.Error, "OrderBy and SearchBy are valid only under Read and Pick, not under a transition.", clause.Span);
+        }
+
+        if (!actionSyntax.Members.OfType<AuthorizationClauseSyntax>().Any())
+        {
+            diagnostics.Report("BEV2007", DiagnosticSeverity.Error, $"Action '{name} {entity.Name}' must say who may perform it, for example 'By Authenticated'.", actionSyntax.Span);
+        }
+
+        var transition = ParseTransition(clauses[0].Text, entity, clauses[0].Span);
+        var authorizations = BuildActionAuthorizations(actionSyntax, entity, identityEnabled);
+        return transition is null ? null : new ActionModel("Transition", entity.Name, actionSyntax.Span, authorizations, null, null, name, transition);
+    }
+
+    private TransitionModel? ParseTransition(string text, EntityModel entity, SourceSpan span)
+    {
+        var arrow = text.IndexOf("->", StringComparison.Ordinal);
+        var head = arrow < 0 ? Array.Empty<string>() : text[..arrow].Trim().Split(' ', 2, StringSplitOptions.TrimEntries);
+        if (arrow < 0 || head.Length != 2 || text[(arrow + 2)..].Trim() is not { Length: > 0 } to)
+        {
+            diagnostics.Report("BEV2009", DiagnosticSeverity.Error, "Transition takes a state field, the states it leaves, and the state it enters: 'Transition Status Draft, Rejected -> Submitted'.", span);
+            return null;
+        }
+
+        var fieldName = ParseFieldName(head[0], diagnostics, span);
+        var field = entity.Fields.FirstOrDefault(candidate => candidate.Name == fieldName);
+        if (fieldName is null || field?.Type?.Kind != "State")
+        {
+            if (fieldName is not null)
+            {
+                diagnostics.Report("BEV2009", DiagnosticSeverity.Error, $"'{head[0]}' is not a State field of '{entity.Name}'. Declare it as 'Field {head[0]} State(...)'.", span);
+            }
+
+            return null;
+        }
+
+        var from = head[1].Split(',', StringSplitOptions.TrimEntries);
+        var unknown = from.Append(to).FirstOrDefault(state => !field.Type.Options.Any(option => option.Name == state));
+        if (unknown is not null)
+        {
+            diagnostics.Report("BEV2009", DiagnosticSeverity.Error, $"'{unknown}' is not a state of '{fieldName}'. Use one of {string.Join(", ", field.Type.Options.Select(option => option.Name))}.", span);
+            return null;
+        }
+
+        if (from.Distinct().Count() != from.Length || from.Contains(to))
+        {
+            diagnostics.Report("BEV2009", DiagnosticSeverity.Error, $"Transition lists each state it leaves once, and cannot leave '{to}' for '{to}'.", span);
+            return null;
+        }
+
+        return new TransitionModel(new ReferencePathModel([fieldName]), from, to);
     }
 
     private IReadOnlyList<AuthorizationModel> BuildActionAuthorizations(ActionDeclarationSyntax actionSyntax, EntityModel entity, bool identityEnabled) =>
@@ -597,9 +686,22 @@ public sealed class SemanticModelBuilder
             return options is null ? null : new FieldTypeModel("Enum", null, nullable, [], options, []);
         }
 
+        if (name == "State")
+        {
+            // A state always has a value and is never written by requests, so neither '?' nor integer option values apply.
+            var options = ParseEnumOptions(argumentText ?? string.Empty, span);
+            if (options is not null && (nullable || options.Any(option => option.Value is not null)))
+            {
+                diagnostics.Report("BEV3037", DiagnosticSeverity.Error, "A State field always has a value and its states are plain names: 'State(Draft, Submitted) = Draft', without '?' or '= <number>'.", span);
+                return null;
+            }
+
+            return options is null ? null : new FieldTypeModel("State", null, false, [], options, []);
+        }
+
         if (!PrimitiveTypes.Contains(name))
         {
-            diagnostics.Report("BEV3032", DiagnosticSeverity.Error, $"Unknown type '{name}'. Use Text, Boolean, Int, Decimal, Money, Date, DateTime, Time, Email, Phone, Url, Enum(...), or '-> Entity'.", span);
+            diagnostics.Report("BEV3032", DiagnosticSeverity.Error, $"Unknown type '{name}'. Use Text, Boolean, Int, Decimal, Money, Date, DateTime, Time, Email, Phone, Url, Enum(...), State(...), or '-> Entity'.", span);
             return null;
         }
 
@@ -702,7 +804,7 @@ public sealed class SemanticModelBuilder
         var quoted = text.Length >= 2 && text[0] == '"' && text[^1] == '"';
         return (type.Kind, type.Name) switch
         {
-            ("Enum", _) => type.Options.FirstOrDefault(option => option.Name == text) is { } option ? new LiteralValueModel("Identifier", option.Name) : null,
+            ("Enum" or "State", _) => type.Options.FirstOrDefault(option => option.Name == text) is { } option ? new LiteralValueModel("Identifier", option.Name) : null,
             ("Primitive", "Boolean") => text is "True" or "False" ? new LiteralValueModel("Boolean", text == "True") : null,
             ("Primitive", "Int") => int.TryParse(text, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var integer) ? new LiteralValueModel("Integer", integer) : null,
             ("Primitive", "Decimal" or "Money") => decimal.TryParse(text, System.Globalization.NumberStyles.AllowLeadingSign | System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var number) ? new LiteralValueModel("Decimal", number) : null,
@@ -718,7 +820,7 @@ public sealed class SemanticModelBuilder
         {
             var expected = (type.Kind, type.Name) switch
             {
-                ("Enum", _) => $"one of {string.Join(", ", type.Options.Select(option => option.Name))}",
+                ("Enum" or "State", _) => $"one of {string.Join(", ", type.Options.Select(option => option.Name))}",
                 ("Relationship", _) => null,
                 ("Primitive", "Boolean") => "True or False",
                 ("Primitive", "Int") => "a whole number",
@@ -932,7 +1034,7 @@ public sealed class SemanticModelBuilder
             return null;
         }
 
-        if (field.Type?.Kind is not ("Primitive" or "Enum"))
+        if (field.Type?.Kind is not ("Primitive" or "Enum" or "State"))
         {
             diagnostics.Report("BEV3007", DiagnosticSeverity.Error, $"OrderBy cannot sort by relationship field '{fieldName}'.", span);
             return null;
@@ -942,7 +1044,7 @@ public sealed class SemanticModelBuilder
     }
 
     private static bool IsSearchable(FieldTypeModel? type) =>
-        type?.Kind == "Enum" ||
+        type?.Kind is "Enum" or "State" ||
         (type?.Kind == "Primitive" && type.Name is "Text" or "Email" or "Phone" or "Url");
 
     private static string ToGeneratedEntityRouteName(string entityName) => Pluralize(ToKebabCase(entityName));
@@ -1126,7 +1228,7 @@ public sealed class SemanticModelBuilder
     // Omitted RecordLabel: the first Text field, otherwise the first other non-Boolean label-eligible field.
     internal static FieldModel? DefaultRecordLabel(EntityModel entity) =>
         entity.Fields.FirstOrDefault(field => field.Type is { Kind: "Primitive", Name: "Text" }) ??
-        entity.Fields.FirstOrDefault(field => field.Type?.Kind == "Enum" ||
+        entity.Fields.FirstOrDefault(field => field.Type?.Kind is "Enum" or "State" ||
             (field.Type?.Kind == "Primitive" && field.Type.Name is "Email" or "Phone" or "Url" or "Int" or "Decimal" or "Date" or "DateTime"));
 
     private static bool IsIdentifier(string text) =>
@@ -1151,7 +1253,7 @@ public sealed class SemanticModelBuilder
                 continue;
             }
 
-            diagnostics.Report("BEV2003", DiagnosticSeverity.Error, $"Unsupported action verb '{verb}'.", span);
+            diagnostics.Report("BEV2003", DiagnosticSeverity.Error, $"Unsupported action verb '{verb}'. Use Create, Read, Update, Delete, Pick, or Crud, or give a named action a 'Transition'.", span);
         }
     }
 }

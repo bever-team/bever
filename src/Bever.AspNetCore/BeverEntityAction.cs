@@ -6,5 +6,6 @@ public enum BeverEntityAction
     Read,
     Update,
     Delete,
-    Pick
+    Pick,
+    Transition
 }

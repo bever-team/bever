@@ -52,7 +52,8 @@ public sealed class PersistenceSchemaProjector
         return type.Kind switch
         {
             "Primitive" => ProjectPrimitive(entityName, field.Name, type),
-            "Enum" => new PersistenceField
+            // A State is stored exactly like an Enum, so switching a field between the two changes no schema.
+            "Enum" or "State" => new PersistenceField
             {
                 Name = field.Name,
                 Kind = "Enum",

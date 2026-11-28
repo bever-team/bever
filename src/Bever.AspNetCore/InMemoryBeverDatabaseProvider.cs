@@ -32,12 +32,19 @@ public sealed class InMemoryBeverDatabaseProvider : IBeverDatabaseProvider
         return Task.FromResult(Clone(record));
     }
 
-    public Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken)
+    public Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken) =>
+        PatchAsync(entity, id, values, null, [], cancellationToken);
+
+    public Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken) =>
+        PatchAsync(entity, id, values, System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(stateField), from, cancellationToken);
+
+    private Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, string? guardProperty, IReadOnlyList<string> guardValues, CancellationToken cancellationToken)
     {
         var records = GetEntityRecords(entity);
         while (true)
         {
-            if (!records.TryGetValue(id, out var record) || IsDeleted(record))
+            if (!records.TryGetValue(id, out var record) || IsDeleted(record) ||
+                (guardProperty is not null && !(record[guardProperty]?.GetValue<string>() is { } state && guardValues.Contains(state))))
             {
                 return Task.FromResult<JsonObject?>(null);
             }

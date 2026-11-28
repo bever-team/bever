@@ -124,14 +124,14 @@ public sealed class BeverCompilerTests
             result.Diagnostics,
             item => Assert.Equal(("BEV0004", 3, "Unknown entity member 'Description'. Expected Field, Rule, or Present."), (item.Code, item.Span.Start.Line, item.Message)),
             item => Assert.Equal(("BEV0004", 4), (item.Code, item.Span.Start.Line)));
-        Assert.StartsWith("'State' is not supported yet.", result.Diagnostics[1].Message, StringComparison.Ordinal);
+        Assert.StartsWith("A state is a field: 'Field Status State(", result.Diagnostics[1].Message, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("On ArrivalOf Task/Reminder\n    Notify /CreatedBy", "BEV0003", "'On' is not supported yet.")]
     [InlineData("Entities Task", "BEV0003", "Unknown declaration 'Entities'. Expected Import, Entity, Identity, Role, or Action.")]
     [InlineData("Action Update Task\n    By Anyone\n    Rule /Title != Null \"Title required\"", "BEV0009", "'Rule' is not supported yet.")]
-    [InlineData("Action Create Task\n    By Anyone\n    OnCreate\n        Set /Title = \"x\"", "BEV0009", "Unknown action member 'OnCreate'. Expected By, OrderBy, or SearchBy.")]
+    [InlineData("Action Create Task\n    By Anyone\n    OnCreate\n        Set /Title = \"x\"", "BEV0009", "Unknown action member 'OnCreate'. Expected By, OrderBy, SearchBy, or Transition.")]
     public void RejectsUnsupportedDeclarationsWithOneErrorPerBlock(string declaration, string code, string message)
     {
         var result = Compile($"Entity Task\n    Field Title Text(100)\n\n{declaration}\n");
@@ -395,8 +395,8 @@ public sealed class BeverCompilerTests
             Field Name Text(100)
         """);
 
-        Assert.Equal("0.6", result.Model.BeverLanguageVersion);
-        Assert.Equal("0.10", result.Model.SemanticModelVersion);
+        Assert.Equal("0.7", result.Model.BeverLanguageVersion);
+        Assert.Equal("0.11", result.Model.SemanticModelVersion);
         Assert.False(result.Model.Identity.Enabled);
         Assert.Null(result.Model.Identity.Summary);
         Assert.Empty(result.Model.Identity.Capabilities);
@@ -420,7 +420,7 @@ public sealed class BeverCompilerTests
         """);
 
         Assert.True(result.Success, Diagnostics(result));
-        Assert.Equal("0.10", result.Model.SemanticModelVersion);
+        Assert.Equal("0.11", result.Model.SemanticModelVersion);
         Assert.True(result.Model.Identity.Enabled);
         Assert.Equal(["Login", "Logout", "Session", "Register"], result.Model.Identity.Capabilities);
         Assert.Equal("Email", result.Model.Identity.Summary!.LabelSource);
@@ -760,7 +760,7 @@ public sealed class BeverCompilerTests
         var result = Compile(PickerSource + "\n    Field Invoice -> Invoice?\n\nAction Crud Task\n    By Authenticated");
 
         Assert.True(result.Success, Diagnostics(result));
-        Assert.Equal("0.10", result.Model.SemanticModelVersion);
+        Assert.Equal("0.11", result.Model.SemanticModelVersion);
         var managed = Assert.Single(result.Model.Actions, action => action.Name == "Managed");
         Assert.Equal(("Pick", "Project"), (managed.Verb, managed.Entity));
         AssertPath(["Name"], Assert.Single(managed.SearchBy!));

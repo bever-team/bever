@@ -1165,8 +1165,8 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
 
         var model = new BeverModel
         {
-            BeverLanguageVersion = "0.6",
-            SemanticModelVersion = "0.10",
+            BeverLanguageVersion = "0.7",
+            SemanticModelVersion = "0.11",
             Identity = identityEnabled
                 ? new IdentityModel(true, registrationEnabled ? ["Login", "Logout", "Session", "Register"] : ["Login", "Logout", "Session"], new IdentitySummaryModel("Email"), [new IdentitySystemTargetModel("Identity", "SystemIdentity", new IdentityLookupModel("IdLabel", true, false))])
                 : IdentityModel.Disabled(),
@@ -1310,6 +1310,7 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
         public Task<JsonObject> CreateAsync(BeverEntityContext entity, JsonObject values, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(null);
+        public Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(null);
 
         public Task<bool> DeleteAsync(BeverEntityContext entity, string id, string? actorId, CancellationToken cancellationToken) => Task.FromResult(false);
 
@@ -1333,6 +1334,7 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
         public Task<JsonObject> CreateAsync(BeverEntityContext entity, JsonObject values, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(null);
+        public Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(null);
 
         public Task<bool> DeleteAsync(BeverEntityContext entity, string id, string? actorId, CancellationToken cancellationToken) => Task.FromResult(false);
 
@@ -1360,6 +1362,7 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
 
         public Task<JsonObject> CreateAsync(BeverEntityContext entity, JsonObject values, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(null);
         public Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken)
         {
             PatchCalls++;

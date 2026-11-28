@@ -47,4 +47,6 @@ public sealed record OrderByClauseSyntax(string Text, SourceSpan Span) : ActionM
 
 public sealed record SearchByClauseSyntax(string Text, SourceSpan Span) : ActionMemberSyntax(Span);
 
+public sealed record TransitionClauseSyntax(string Text, SourceSpan Span) : ActionMemberSyntax(Span);
+
 public sealed record UnknownActionMemberSyntax(string Text, SourceSpan Span) : ActionMemberSyntax(Span);

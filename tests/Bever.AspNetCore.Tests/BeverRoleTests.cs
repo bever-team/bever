@@ -22,8 +22,8 @@ public sealed class BeverRoleTests
     // Agents read every ticket, others only their own; only Managers delete.
     private static readonly BeverModel Model = new()
     {
-        BeverLanguageVersion = "0.6",
-        SemanticModelVersion = "0.10",
+        BeverLanguageVersion = "0.7",
+        SemanticModelVersion = "0.11",
         Identity = Identity,
         Roles = [new RoleModel { Name = "Agent" }, new RoleModel { Name = "Manager" }],
         Entities =
@@ -145,7 +145,7 @@ public sealed class BeverRoleTests
     [Fact]
     public async Task AccountRoutesExistOnlyWhenTheModelDeclaresRoles()
     {
-        var withoutRoles = new BeverModel { BeverLanguageVersion = "0.6", SemanticModelVersion = "0.10", Identity = Identity };
+        var withoutRoles = new BeverModel { BeverLanguageVersion = "0.7", SemanticModelVersion = "0.11", Identity = Identity };
         var (app, store) = await StartAsync(withoutRoles);
         await using var _ = app;
         var (ada, adaId) = await RegisterAsync(app, "ada@example.com");

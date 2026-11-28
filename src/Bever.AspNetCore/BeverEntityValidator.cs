@@ -20,12 +20,18 @@ internal sealed class BeverEntityValidator
                 continue;
             }
 
+            if (field.Type?.Kind == "State")
+            {
+                errors.Add(new BeverEntityValidationError(BeverEntityRequestNormalizer.GetRequestFieldName(field), "Field changes only through its transitions."));
+                continue;
+            }
+
             ValidateFieldValue(BeverEntityRequestNormalizer.GetRequestFieldName(field), field.Type, property.Value, errors);
         }
 
         if (operation == BeverEntityRequestOperation.Create)
         {
-            foreach (var field in entity.Model.Fields)
+            foreach (var field in entity.Model.Fields.Where(field => field.Type?.Kind != "State"))
             {
                 var name = BeverEntityRequestNormalizer.GetRequestFieldName(field);
                 if (!IsNullable(field.Type) && !values.ContainsKey(name))

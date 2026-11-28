@@ -4,17 +4,23 @@ How `Bever.AspNetCore` turns the semantic model into an HTTP API. The routes and
 
 ## Routes come from actions
 
-`MapBeverApi()` maps one route per declared action, plus the sign-in and account routes of `Identity`, and nothing else. An entity without `Read` has no list or detail route; presentation never adds or removes a route. Entity routes are the kebab-case plural of the entity name (`EntityRouteName`); two entities that map to the same route are a model error. `_lookup`, `_identity-lookup`, and `_identity` are reserved route segments.
+`MapBeverApi()` maps one route per declared action (a transition maps `POST /{entity}/{id}/{name}`, its name in kebab case), plus the sign-in and account routes of `Identity`, and nothing else. An entity without `Read` has no list or detail route; presentation never adds or removes a route. Entity routes are the kebab-case plural of the entity name (`EntityRouteName`); two entities that map to the same route are a model error. `_lookup`, `_identity-lookup`, and `_identity` are reserved route segments.
 
 `MapBeverMetadata()` (`/_bever/model`, `/_bever/entities`) is opt-in and exposes the full model; hosts decide whether to map it.
 
 ## Requests
 
-Request bodies are closed: unknown fields, system fields, and `_labels` are rejected with `400`. On create, omitted fields take their defaults and required fields must be present; on patch, only sent fields change and `null` clears an optional field. Values are normalized to canonical formats (`BeverValueFormats`): enums accept an option's integer value and store its name, `DateTime` is stored as UTC.
+Request bodies are closed: unknown fields, system fields, state fields, and `_labels` are rejected with `400`. On create, omitted fields take their defaults and required fields must be present; on patch, only sent fields change and `null` clears an optional field. Values are normalized to canonical formats (`BeverValueFormats`): enums accept an option's integer value and store its name, `DateTime` is stored as UTC.
 
 Validation errors are `400 { "errors": [{ "field", "message" }] }`, with one message per field explaining how to fix it.
 
 Entity `Rule`s are checked by `BeverEntityValidator.ValidateRules` after value validation and authorization, against the record as it will be: the normalized create body, or the stored record with the patch applied. Checking after authorization keeps a rule from revealing anything about a record the caller may not change. Conditions use SQL `CHECK` logic: a comparison with an empty value is unknown and only a false rule fails. A failed rule is a validation error on the rule's first field with the rule's message. `Today` and `Now` are UTC.
+
+## Transitions
+
+A `State` field changes only through its transitions; a new record starts in the field's default state, set after validation. A transition request takes no input (no body or `{}`) and runs in this order: authorization against the stored record (`404` when it is missing), then the From check (`409 { "error": { "code": "InvalidTransition" } }`), then entity rules against the record in its new state (`400`), then the write. Authorizing first keeps the `409` from telling a caller anything about a record they may not transition.
+
+The write goes through `IBeverDatabaseProvider.TransitionAsync`, which changes the row only while the field still holds one of the From states (SQLite: `UPDATE … WHERE "Status" IN (…)`). Two transitions racing from the same state therefore cannot both apply; the loser gets `409`. A transition sets `ModifiedBy` and `ModifiedOn` like an update.
 
 ## Authorization
 
@@ -28,9 +34,9 @@ Entity `Rule`s are checked by `BeverEntityValidator.ValidateRules` after value v
 | `By <Field>` | a live identity equal to the record's `-> Identity` field |
 
 - **Roles** are checked against the account's assignments on every request (`IBeverIdentityStore.ListRolesAsync`), so a revoked role stops working at once. Assignments compare ignoring case, matching how declarations are unique. Removing a role from the model leaves its assignments in place without effect; declaring it again restores them.
-- **Create** compares the field with the normalized request value. **Update** and **Delete** compare with the stored record, so a request cannot take over a record by changing its owner.
+- **Create** compares the field with the normalized request value. **Update**, **Delete**, and transitions compare with the stored record, so a request cannot take over a record by changing its owner.
 - A live identity is a signed-in account that exists, is not disabled or deleted, and whose session validation claim (`bever_session_validation`, the account's session version and security stamp) still matches. A cookie for an account that is no longer live is treated as unauthenticated.
-- **Administrators** may perform every action. **Grants** allow one action on a whole entity or on one record. Both are additive; they never bypass validation, antiforgery, reference checks, or storage constraints. They are managed only by owner-run CLI commands (`bever identity admin|grant`); there is no HTTP, UI, or SDK surface for them. Role assignments are managed from the CLI (`bever identity role`) and, by Administrators, over HTTP (see [Accounts](#accounts)).
+- **Administrators** may perform every action. **Grants** allow one CRUD action on a whole entity or on one record; they do not name transitions. Both are additive; they never bypass validation, antiforgery, reference checks, or storage constraints. They are managed only by owner-run CLI commands (`bever identity admin|grant`); there is no HTTP, UI, or SDK surface for them. Role assignments are managed from the CLI (`bever identity role`) and, by Administrators, over HTTP (see [Accounts](#accounts)).
 - A caller without a live identity where one is needed gets `401`; a live identity that is not allowed gets `403`.
 
 ### Row scope

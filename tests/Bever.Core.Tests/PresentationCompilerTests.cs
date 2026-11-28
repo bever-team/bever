@@ -64,8 +64,8 @@ public sealed class PresentationCompilerTests
         """);
 
         Assert.True(result.Success, Diagnostics(result));
-        Assert.Equal("0.6", result.Model.BeverLanguageVersion);
-        Assert.Equal("0.10", result.Model.SemanticModelVersion);
+        Assert.Equal("0.7", result.Model.BeverLanguageVersion);
+        Assert.Equal("0.11", result.Model.SemanticModelVersion);
         var task = Assert.Single(result.Model.Entities, entity => entity.Name == "Task");
         var presentation = Assert.IsType<EntityPresentationModel>(task.Presentation);
         Assert.Equal("Task #1", presentation.Label);
@@ -85,7 +85,7 @@ public sealed class PresentationCompilerTests
         Assert.Equal(11, Assert.Single(presentation.Fields).SourceSpan!.Start.Line);
 
         var json = JsonSerializer.Serialize(result.Model, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-        Assert.Contains("\"semanticModelVersion\":\"0.10\"", json);
+        Assert.Contains("\"semanticModelVersion\":\"0.11\"", json);
         Assert.Contains("\"action\":{\"name\":\"Update\"}", json);
         Assert.DoesNotContain("uPdAtE", json);
     }

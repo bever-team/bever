@@ -20,8 +20,8 @@ public sealed class BeverPickerTests
     // Secret: no Pick, so Read (own rows only) decides picking and labels.
     private static readonly BeverModel Model = new()
     {
-        BeverLanguageVersion = "0.6",
-        SemanticModelVersion = "0.10",
+        BeverLanguageVersion = "0.7",
+        SemanticModelVersion = "0.11",
         Identity = new IdentityModel(true, ["Login", "Logout", "Session", "Register"], new IdentitySummaryModel("Email"), [new IdentitySystemTargetModel("Identity", "SystemIdentity", new IdentityLookupModel("IdLabel", true, false))]),
         Entities =
         [

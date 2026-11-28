@@ -211,6 +211,11 @@ internal sealed class PresentationSemanticBuilder
         // An omitted Mode keeps the default experience: a page when the action exists.
         mode ??= actions.Any(action => action.Entity == entity.Name && action.Verb == (creating ? "Create" : "Update")) ? "Page" : "None";
 
+        foreach (var state in entity.Fields.Where(field => field.Type?.Kind == "State" && fields?.Any(path => FieldName(path) == field.Name) == true))
+        {
+            Error($"State field '{state.Name}' changes only through its transitions, so it cannot be one of the {experienceName} fields.", syntax.Span);
+        }
+
         var allowedFields = fields is null
             ? entity.Fields.Select(field => field.Name).ToHashSet(StringComparer.Ordinal)
             : fields.Select(FieldName).ToHashSet(StringComparer.Ordinal);
@@ -309,20 +314,21 @@ internal sealed class PresentationSemanticBuilder
                 continue;
             }
 
+            // Transitions are referenced by their name ('Submit'), the CRUD actions by their verb.
             var action = actions.FirstOrDefault(item =>
-                item.Entity == entity.Name && string.Equals(item.Verb, name, StringComparison.OrdinalIgnoreCase));
+                item.Entity == entity.Name && string.Equals(item.Verb == "Transition" ? item.Name : item.Verb, name, StringComparison.OrdinalIgnoreCase));
             if (action is null)
             {
                 Error($"Presentation references undeclared action '{name}' for entity '{entity.Name}'.", member.Span);
             }
 
-            result.Add(BuildActionOverride(member, action?.Verb ?? name));
+            result.Add(BuildActionOverride(member, action is null ? name : action.Verb == "Transition" ? action.Name! : action.Verb, action?.Verb ?? name));
         }
 
         return result;
     }
 
-    private ActionPresentationOverrideModel BuildActionOverride(PresentationMemberSyntax syntax, string canonicalName)
+    private ActionPresentationOverrideModel BuildActionOverride(PresentationMemberSyntax syntax, string canonicalName, string verb)
     {
         string? label = null;
         string? emphasis = null;
@@ -355,7 +361,7 @@ internal sealed class PresentationSemanticBuilder
                     confirm = ParseQuoted(value, "Confirm", member);
                     break;
                 case "Place":
-                    placements = ParsePlacements(value, canonicalName, member.Span);
+                    placements = ParsePlacements(value, verb, member.Span);
                     break;
                 case "Order":
                     if (!int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsedOrder))
@@ -470,7 +476,7 @@ internal sealed class PresentationSemanticBuilder
     private void ValidateRecordLabel(EntityModel entity, ReferencePathModel path, SourceSpan span)
     {
         var field = entity.Fields.First(item => item.Name == FieldName(path));
-        var valid = field.Type?.Kind == "Enum" ||
+        var valid = field.Type?.Kind is "Enum" or "State" ||
                     (field.Type?.Kind == "Primitive" && RecordLabelPrimitiveTypes.Contains(field.Type.Name ?? string.Empty));
         if (!valid)
         {
@@ -538,7 +544,7 @@ internal sealed class PresentationSemanticBuilder
     {
         "Create" => placement == "ListingToolbar",
         "Read" => placement is "Navigation" or "ListingRow" or "DetailsToolbar",
-        "Update" or "Delete" => placement is "ListingRow" or "DetailsToolbar",
+        "Update" or "Delete" or "Transition" => placement is "ListingRow" or "DetailsToolbar",
         _ => false
     };
 

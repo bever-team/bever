@@ -6,6 +6,9 @@ public static class EntityRouteName
 {
     public static string FromEntityName(string entityName) => Pluralize(ToKebabCase(entityName));
 
+    /// <summary>The route segment of a named action under its record: <c>Submit</c> is <c>/claims/{id}/submit</c>.</summary>
+    public static string FromActionName(string actionName) => ToKebabCase(actionName);
+
     private static string ToKebabCase(string value)
     {
         var builder = new StringBuilder(value.Length + 8);

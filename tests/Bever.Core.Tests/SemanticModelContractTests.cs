@@ -9,9 +9,9 @@ namespace Bever.Core.Tests;
 public sealed class SemanticModelContractTests
 {
     private const string FixtureDirectory = "fixtures/semantic-model";
-    private const string AbsentFixture = "bever-model-0.10-presentation-absent.json";
-    private const string EmptyFixture = "bever-model-0.10-empty.json";
-    private const string PopulatedFixture = "bever-model-0.10-identity-populated.json";
+    private const string AbsentFixture = "bever-model-0.11-presentation-absent.json";
+    private const string EmptyFixture = "bever-model-0.11-empty.json";
+    private const string PopulatedFixture = "bever-model-0.11-identity-populated.json";
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
@@ -41,7 +41,7 @@ public sealed class SemanticModelContractTests
     [Fact]
     public void CreateEmptyUsesCurrentSemanticModelVersion()
     {
-        Assert.Equal("0.10", BeverModel.CreateEmpty().SemanticModelVersion);
+        Assert.Equal("0.11", BeverModel.CreateEmpty().SemanticModelVersion);
         Assert.False(BeverModel.CreateEmpty().Identity.Enabled);
     }
 
@@ -108,7 +108,7 @@ public sealed class SemanticModelContractTests
         var action = document.RootElement.GetProperty("actions")[0];
 
         Assert.Equal(
-            ["verb", "entity", "name", "sourceSpan", "authorizations", "orderBy", "searchBy"],
+            ["verb", "entity", "name", "sourceSpan", "authorizations", "orderBy", "searchBy", "transition"],
             action.EnumerateObject().Select(property => property.Name).ToArray());
         Assert.Equal("Create", action.GetProperty("verb").GetString());
         Assert.Equal("Task", action.GetProperty("entity").GetString());
@@ -130,7 +130,7 @@ public sealed class SemanticModelContractTests
         using var document = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(action, JsonOptions));
         var root = document.RootElement;
 
-        Assert.Equal(["verb", "entity", "name", "sourceSpan", "authorizations", "orderBy", "searchBy"], root.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.Equal(["verb", "entity", "name", "sourceSpan", "authorizations", "orderBy", "searchBy", "transition"], root.EnumerateObject().Select(property => property.Name).ToArray());
         var searchBy = Assert.Single(root.GetProperty("searchBy").EnumerateArray());
         Assert.Equal("Name", Assert.Single(searchBy.GetProperty("segments").EnumerateArray()).GetString());
         Assert.Equal(["segments"], searchBy.EnumerateObject().Select(property => property.Name).ToArray());
@@ -153,8 +153,8 @@ public sealed class SemanticModelContractTests
 
     private static BeverModel CreateModelWithoutPresentation() =>
         new(
-            "0.6",
-            "0.10",
+            "0.7",
+            "0.11",
             [
                 new EntityModel(
                     "Task",
@@ -175,8 +175,8 @@ public sealed class SemanticModelContractTests
         const string path = "identity-task.bev";
 
         return new BeverModel(
-            "0.6",
-            "0.10",
+            "0.7",
+            "0.11",
             new IdentityModel(
                 true,
                 ["Login", "Logout", "Session", "Register"],
@@ -192,7 +192,12 @@ public sealed class SemanticModelContractTests
                             "Assignee",
                             new FieldTypeModel("Relationship", null, true, [], [], ["Identity"], "SetNull", "SystemIdentity"),
                             null,
-                            Span(path, 3, 5, 3, 43))
+                            Span(path, 3, 5, 3, 43)),
+                        new FieldModel(
+                            "Status",
+                            new FieldTypeModel("State", null, false, [], [new EnumOptionModel("Open", null), new EnumOptionModel("Done", null)], []),
+                            new LiteralValueModel("Identifier", "Open"),
+                            Span(path, 4, 5, 4, 45))
                     ])
                 {
                     Rules =
@@ -209,7 +214,8 @@ public sealed class SemanticModelContractTests
                 }
             ],
             [
-                new ActionModel("Create", "Task", Span(path, 5, 1, 7, 1), [new AuthorizationModel("Path", Path("Assignee")), new AuthorizationModel("Role", null, "Manager")], null)
+                new ActionModel("Create", "Task", Span(path, 5, 1, 7, 1), [new AuthorizationModel("Path", Path("Assignee")), new AuthorizationModel("Role", null, "Manager")], null),
+                new ActionModel("Transition", "Task", Span(path, 9, 1, 11, 1), [new AuthorizationModel("Path", Path("Assignee"))], null, null, "Finish", new TransitionModel(Path("Status"), ["Open"], "Done"))
             ],
             [new RoleModel("Manager", Span(path, 8, 1, 8, 13))]);
     }

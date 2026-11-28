@@ -14,8 +14,8 @@ public sealed class BeverModelLoaderTests
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, "model.json"), """
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [],
           "entities": [],
@@ -38,13 +38,13 @@ public sealed class BeverModelLoaderTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load("""
         {
-          "beverLanguageVersion": "0.6",
+          "beverLanguageVersion": "0.7",
           "semanticModelVersion": "0.2",
           "entities": [], "actions": []
         }
         """));
 
-        Assert.Contains("has version '0.2', but this runtime requires '0.10'", exception.Message);
+        Assert.Contains("has version '0.2', but this runtime requires '0.11'", exception.Message);
     }
 
     [Fact]
@@ -52,8 +52,8 @@ public sealed class BeverModelLoaderTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load("""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "entities": [], "actions": []
         }
         """));
@@ -66,8 +66,8 @@ public sealed class BeverModelLoaderTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load("""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [],
           "entities": [{ "name": "Task", "kind": "Application", "fields": [{ "name": "Owner", "type": { "kind": "Relationship", "targets": ["Identity"], "targetKind": "Application", "picker": null } }] }],
@@ -83,8 +83,8 @@ public sealed class BeverModelLoaderTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load("""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [],
           "entities": [{ "name": "Task", "Name": "Other", "fields": [] }],
@@ -101,8 +101,8 @@ public sealed class BeverModelLoaderTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load("""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [],
           "entities": [{ "name": "Task", "fields": [] }],
@@ -120,8 +120,8 @@ public sealed class BeverModelLoaderTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load("""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [],
           "entities": [{ "name": "Task", "fields": [] }],
@@ -139,8 +139,8 @@ public sealed class BeverModelLoaderTests
     {
         var model = Load("""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [],
           "entities": [{ "name": "Task", "fields": [] }],
@@ -159,8 +159,8 @@ public sealed class BeverModelLoaderTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load($$"""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [],
           "entities": [{ "name": "Task", "fields": {{fields}} }],
@@ -183,8 +183,8 @@ public sealed class BeverModelLoaderTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load($$"""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": true, "capabilities": ["Login", "Logout", "Session"], "summary": { "labelSource": "Email" }, "systemTargets": [{ "name": "Identity", "kind": "SystemIdentity", "lookup": { "summaryShape": "IdLabel", "contextBound": true, "generalReadAction": false } }] },
           "roles": {{roles}},
           "entities": [{ "name": "Task", "fields": [{ "name": "Title", "type": { "kind": "Primitive", "name": "Text", "picker": null } }] }],
@@ -200,8 +200,8 @@ public sealed class BeverModelLoaderTests
     {
         var withoutIdentity = Assert.Throws<InvalidOperationException>(() => Load("""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [{ "name": "Agent", "sourceSpan": null }],
           "entities": [], "actions": []
@@ -209,8 +209,8 @@ public sealed class BeverModelLoaderTests
         """));
         var withoutRoles = Assert.Throws<InvalidOperationException>(() => Load("""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "entities": [], "actions": []
         }
@@ -225,8 +225,8 @@ public sealed class BeverModelLoaderTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load("""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [],
           "entities": [{ "name": "Task", "fields": [], "presentation": { "unsupported": true } }],
@@ -243,8 +243,8 @@ public sealed class BeverModelLoaderTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load("""
         {
-          "beverLanguageVersion": "0.6",
-          "semanticModelVersion": "0.10",
+          "beverLanguageVersion": "0.7",
+          "semanticModelVersion": "0.11",
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [],
           "entities": [{

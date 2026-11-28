@@ -71,6 +71,18 @@ public sealed class BeverSqliteDatabaseTests
     }
 
     [Fact]
+    public async Task GuardedPatchChangesTheRowOnlyWhileTheGuardHolds()
+    {
+        var database = new BeverSqliteDatabase(NewDatabasePath(), CreateSchema());
+        await database.EnsureCreatedAsync();
+        var id = (await database.CreateAsync("Product", new JsonObject { ["name"] = "Widget", ["active"] = true, ["price"] = 1m }, default))["id"]!.GetValue<string>();
+
+        Assert.Null(await database.PatchAsync("Product", id, new JsonObject { ["name"] = "Gadget" }, "Name", ["Other", "Thing"], default));
+        Assert.Equal("Widget", (await database.GetAsync("Product", id, default))!["name"]!.GetValue<string>());
+        Assert.Equal("Gadget", (await database.PatchAsync("Product", id, new JsonObject { ["name"] = "Gadget" }, "Name", ["Other", "Widget"], default))!["name"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task PersistsRuntimeActorSystemFields()
     {
         var path = NewDatabasePath();

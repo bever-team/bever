@@ -26,7 +26,8 @@ internal sealed class BeverEntityRequestNormalizer
 
         if (operation == BeverEntityRequestOperation.Create)
         {
-            foreach (var field in entity.Model.Fields)
+            // States start in their initial state after validation (ApplyInitialStates), so a request that sends one is refused.
+            foreach (var field in entity.Model.Fields.Where(field => field.Type?.Kind != "State"))
             {
                 var name = GetRequestFieldName(field);
                 if (!normalized.ContainsKey(name) && field.DefaultValue is not null)
@@ -37,6 +38,14 @@ internal sealed class BeverEntityRequestNormalizer
         }
 
         return normalized;
+    }
+
+    public static void ApplyInitialStates(BeverEntityContext entity, JsonObject values)
+    {
+        foreach (var field in entity.Model.Fields.Where(field => field.Type?.Kind == "State"))
+        {
+            values[GetRequestFieldName(field)] = CreateDefaultValue(field.DefaultValue!);
+        }
     }
 
     public static string GetRequestFieldName(FieldModel field) => JsonNamingPolicy.CamelCase.ConvertName(field.Name);

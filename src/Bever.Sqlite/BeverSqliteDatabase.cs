@@ -653,7 +653,11 @@ public sealed class BeverSqliteDatabase
         return (await GetAsync(entityName, id, cancellationToken))!;
     }
 
-    public async Task<JsonObject?> PatchAsync(string entityName, string id, JsonObject values, CancellationToken cancellationToken)
+    public Task<JsonObject?> PatchAsync(string entityName, string id, JsonObject values, CancellationToken cancellationToken) =>
+        PatchAsync(entityName, id, values, guardField: null, guardValues: [], cancellationToken);
+
+    // With a guard, the row changes only while guardField holds one of guardValues; otherwise null, as for a missing row.
+    public async Task<JsonObject?> PatchAsync(string entityName, string id, JsonObject values, string? guardField, IReadOnlyList<string> guardValues, CancellationToken cancellationToken)
     {
         var entity = GetEntity(entityName);
         var fields = entity.Fields
@@ -664,7 +668,13 @@ public sealed class BeverSqliteDatabase
         await using var command = connection.CreateCommand();
         var assignments = fields.Select((field, index) => $"{Quote(field.Name)} = $p{index}").ToList();
         assignments.Add($"{Quote("ModifiedOn")} = $modifiedOn");
-        command.CommandText = $"UPDATE {Quote(entity.Name)} SET {string.Join(", ", assignments)} WHERE {Quote("Id")} = $id AND {Quote("DeletedOn")} IS NULL";
+        var guard = guardField is null ? string.Empty : $" AND {Quote(entity.Fields.Single(field => field.Name == guardField).Name)} IN ({string.Join(", ", guardValues.Select((_, index) => $"$g{index}"))})";
+        command.CommandText = $"UPDATE {Quote(entity.Name)} SET {string.Join(", ", assignments)} WHERE {Quote("Id")} = $id AND {Quote("DeletedOn")} IS NULL{guard}";
+        for (var index = 0; index < guardValues.Count; index++)
+        {
+            command.Parameters.AddWithValue($"$g{index}", guardValues[index]);
+        }
+
         for (var index = 0; index < fields.Count; index++)
         {
             var value = values[JsonName(fields[index].Name)];

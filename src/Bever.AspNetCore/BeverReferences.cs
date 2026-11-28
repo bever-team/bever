@@ -72,7 +72,7 @@ internal sealed class BeverReferences(BeverRuntime runtime, BeverAuthorizationEv
         entity.Presentation?.RecordLabel is { Segments.Count: 1 } recordLabel
             ? recordLabel.Segments[0]
             : (entity.Fields.FirstOrDefault(field => field.Type is { Kind: "Primitive", Name: "Text" })
-                ?? entity.Fields.FirstOrDefault(field => field.Type?.Kind == "Enum" ||
+                ?? entity.Fields.FirstOrDefault(field => field.Type?.Kind is "Enum" or "State" ||
                     (field.Type?.Kind == "Primitive" && field.Type.Name is "Email" or "Phone" or "Url" or "Int" or "Decimal" or "Date" or "DateTime")))?.Name
                 ?? string.Empty;
 
