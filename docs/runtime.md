@@ -20,7 +20,11 @@ Entity `Rule`s are checked by `BeverEntityValidator.ValidateRules` after value v
 
 A `State` field changes only through its transitions; a new record starts in the field's default state, set after validation. A transition request takes no input (no body or `{}`) and runs in this order: authorization against the stored record (`404` when it is missing), then the From check (`409 { "error": { "code": "InvalidTransition" } }`), then entity rules against the record in its new state (`400`), then the write. Authorizing first keeps the `409` from telling a caller anything about a record they may not transition.
 
-The write goes through `IBeverDatabaseProvider.TransitionAsync`, which changes the row only while the field still holds one of the From states (SQLite: `UPDATE … WHERE "Status" IN (…)`). Two transitions racing from the same state therefore cannot both apply; the loser gets `409`. A transition sets `ModifiedBy` and `ModifiedOn` like an update.
+The `409` names only the states the transition leaves, never the record's current state. The write is guarded like every update (see [Writes](#writes)), so two transitions racing from the same state cannot both apply. A transition sets `ModifiedBy` and `ModifiedOn` like an update. Its response is the record only when the caller may also `Read` it; otherwise it is `204` with no body, so a caller who may transition but not read learns nothing about the record.
+
+## Writes
+
+Update, delete, and transitions decide on the record as read: its `When` conditions, owner rules, and From state. The write then applies only if the record is unchanged since that read (`IBeverDatabaseProvider.PatchIfUnchangedAsync` and `DeleteIfUnchangedAsync`, guarded by `ModifiedOn`; SQLite: `UPDATE … WHERE "ModifiedOn" = …`). If another request changed it meanwhile, the answer is `409 { "error": { "code": "RecordChanged" } }` and the client reloads; if it is gone, `404`. Submitted references are checked against their pickers before entity rules run, so a rule never reads a record the caller may not pick. Limitation: the guard covers the record itself; a related record that a path reads (`When Claim/Status = Draft` on an expense) can change between the check and the write. Close that gap with provider transactions when providers gain them.
 
 ## Paths through relationships
 

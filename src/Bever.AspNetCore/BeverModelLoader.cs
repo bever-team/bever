@@ -111,13 +111,13 @@ public sealed class BeverModelLoader
             foreach (var action in actions.EnumerateArray())
             {
                 var actionPath = $"$.actions[{index++}]";
-                RequireProperties(action, actionPath, modelPath, "searchBy", "name");
+                RequireProperties(action, actionPath, modelPath, "searchBy", "name", "transition");
                 if (action.ValueKind == JsonValueKind.Object && TryGetPropertyCaseInsensitive(action, "authorizations", out var authorizations) && authorizations.ValueKind == JsonValueKind.Array)
                 {
                     var authorizationIndex = 0;
                     foreach (var authorization in authorizations.EnumerateArray())
                     {
-                        RequireProperties(authorization, $"{actionPath}.authorizations[{authorizationIndex++}]", modelPath, "role");
+                        RequireProperties(authorization, $"{actionPath}.authorizations[{authorizationIndex++}]", modelPath, "role", "condition");
                     }
                 }
             }

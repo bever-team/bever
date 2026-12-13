@@ -35,8 +35,11 @@ public sealed class InMemoryBeverDatabaseProvider : IBeverDatabaseProvider
     public Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken) =>
         PatchAsync(entity, id, values, null, [], cancellationToken);
 
-    public Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken) =>
-        PatchAsync(entity, id, values, System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(stateField), from, cancellationToken);
+    public Task<JsonObject?> PatchIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, JsonObject values, CancellationToken cancellationToken) =>
+        PatchAsync(entity, id, values, "modifiedOn", [modifiedOn], cancellationToken);
+
+    public Task<bool> DeleteIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, string? actorId, CancellationToken cancellationToken) =>
+        DeleteAsync(entity, id, actorId, modifiedOn, cancellationToken);
 
     private Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, string? guardProperty, IReadOnlyList<string> guardValues, CancellationToken cancellationToken)
     {
@@ -66,12 +69,16 @@ public sealed class InMemoryBeverDatabaseProvider : IBeverDatabaseProvider
         }
     }
 
-    public Task<bool> DeleteAsync(BeverEntityContext entity, string id, string? actorId, CancellationToken cancellationToken)
+    public Task<bool> DeleteAsync(BeverEntityContext entity, string id, string? actorId, CancellationToken cancellationToken) =>
+        DeleteAsync(entity, id, actorId, null, cancellationToken);
+
+    private Task<bool> DeleteAsync(BeverEntityContext entity, string id, string? actorId, string? expectedModifiedOn, CancellationToken cancellationToken)
     {
         var records = GetEntityRecords(entity);
         while (true)
         {
-            if (!records.TryGetValue(id, out var record) || IsDeleted(record))
+            if (!records.TryGetValue(id, out var record) || IsDeleted(record) ||
+                (expectedModifiedOn is not null && record["modifiedOn"]?.GetValue<string>() != expectedModifiedOn))
             {
                 return Task.FromResult(false);
             }

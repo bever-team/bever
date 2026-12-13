@@ -431,7 +431,8 @@ public sealed class SemanticModelBuilder
             if (actionSyntax.Members.OfType<TransitionClauseSyntax>().Any())
             {
                 var transition = BuildTransitionAction(actionSyntax, verbText, entitiesByName[entityName], identityEnabled);
-                if (transition is not null && !actionKeys.Add($"Transition:{entityName}:{ToKebabCase(verbText)}"))
+                // Names are unique ignoring case (as consumers compare them), and so are the routes they become.
+                if (transition is not null && (!actionKeys.Add($"Transition:{entityName}:{verbText.ToUpperInvariant()}") | !actionKeys.Add($"TransitionRoute:{entityName}:{ToKebabCase(verbText)}")))
                 {
                     diagnostics.Report("BEV2004", DiagnosticSeverity.Error, $"Duplicate action '{verbText} {entityName}'.", actionSyntax.Span);
                 }
@@ -495,7 +496,7 @@ public sealed class SemanticModelBuilder
     private ActionModel? BuildTransitionAction(ActionDeclarationSyntax actionSyntax, string name, EntityModel entity, bool identityEnabled)
     {
         var clauses = actionSyntax.Members.OfType<TransitionClauseSyntax>().ToList();
-        if (name is "Create" or "Read" or "Update" or "Delete" or "Pick" or "Crud" || !IsIdentifier(name))
+        if (new[] { "Create", "Read", "Update", "Delete", "Pick", "Crud" }.Contains(name, StringComparer.OrdinalIgnoreCase) || !IsIdentifier(name))
         {
             diagnostics.Report("BEV2008", DiagnosticSeverity.Error, $"A transition is a named action such as 'Action Submit {entity.Name}'; '{name}' is not a valid transition name.", actionSyntax.Span);
             return null;
@@ -973,6 +974,13 @@ public sealed class SemanticModelBuilder
             if (!names.Add(parts[0]))
             {
                 diagnostics.Report("BEV3035", DiagnosticSeverity.Error, $"Duplicate enum option '{parts[0]}'.", span);
+                return null;
+            }
+
+            // Conditions read these words as keywords, so an option with such a name could never be compared.
+            if (parts[0] is "Null" or "Today" or "Now" or "True" or "False" or "And" or "Or" or "Not" or "In")
+            {
+                diagnostics.Report("BEV3035", DiagnosticSeverity.Error, $"'{parts[0]}' is a keyword in conditions and cannot be an option name.", span);
                 return null;
             }
 

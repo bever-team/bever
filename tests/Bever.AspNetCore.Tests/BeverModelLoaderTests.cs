@@ -144,7 +144,7 @@ public sealed class BeverModelLoaderTests
           "identity": { "enabled": false, "capabilities": [], "summary": null, "systemTargets": [] },
           "roles": [],
           "entities": [{ "name": "Task", "fields": [] }],
-          "actions": [{ "verb": "Read", "entity": "Task", "name": null, "searchBy": null }]
+          "actions": [{ "verb": "Read", "entity": "Task", "name": null, "searchBy": null, "transition": null }]
           
         }
         """);
@@ -154,7 +154,7 @@ public sealed class BeverModelLoaderTests
 
     [Theory]
     [InlineData("""{ "verb": "Pick", "entity": "Task", "searchBy": null }""", "[]", "'name' at $.actions[0]")]
-    [InlineData("""{ "verb": "Pick", "entity": "Task", "name": null, "searchBy": null }""", """[{ "name": "Title", "type": { "kind": "Primitive", "name": "Text" } }]""", "'picker' at $.entities[0].fields[0].type")]
+    [InlineData("""{ "verb": "Pick", "entity": "Task", "name": null, "searchBy": null, "transition": null }""", """[{ "name": "Title", "type": { "kind": "Primitive", "name": "Text" } }]""", "'picker' at $.entities[0].fields[0].type")]
     public void RejectsMissingRequiredNullablePickerProperties(string action, string fields, string expected)
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Load($$"""
@@ -173,10 +173,11 @@ public sealed class BeverModelLoaderTests
     }
 
     [Theory]
-    [InlineData("""[]""", """[{ "kind": "Role", "path": null, "role": "Agent" }]""", "role authorization must name a declared role")]
-    [InlineData("""[{ "name": "Agent", "sourceSpan": null }]""", """[{ "kind": "Role", "path": null, "role": "agent" }]""", "role authorization must name a declared role")]
-    [InlineData("""[{ "name": "Agent", "sourceSpan": null }]""", """[{ "kind": "Authenticated", "path": null, "role": "Agent" }]""", "only Role authorization may name a role")]
-    [InlineData("""[{ "name": "Agent", "sourceSpan": null }]""", """[{ "kind": "Role", "path": null }]""", "'role' at $.actions[0].authorizations[0]")]
+    [InlineData("""[]""", """[{ "kind": "Anyone", "path": null, "role": null }]""", "'condition' at $.actions[0].authorizations[0]")]
+    [InlineData("""[]""", """[{ "kind": "Role", "path": null, "role": "Agent", "condition": null }]""", "role authorization must name a declared role")]
+    [InlineData("""[{ "name": "Agent", "sourceSpan": null }]""", """[{ "kind": "Role", "path": null, "role": "agent", "condition": null }]""", "role authorization must name a declared role")]
+    [InlineData("""[{ "name": "Agent", "sourceSpan": null }]""", """[{ "kind": "Authenticated", "path": null, "role": "Agent", "condition": null }]""", "only Role authorization may name a role")]
+    [InlineData("""[{ "name": "Agent", "sourceSpan": null }]""", """[{ "kind": "Role", "path": null, "condition": null }]""", "'role' at $.actions[0].authorizations[0]")]
     [InlineData("""[{ "name": "Anyone", "sourceSpan": null }]""", """[]""", "roles[0].name")]
     [InlineData("""[{ "name": "Agent", "sourceSpan": null }, { "name": "AGENT", "sourceSpan": null }]""", """[]""", "duplicate value 'AGENT'")]
     public void RejectsInvalidRoles(string roles, string authorizations, string expected)
@@ -188,7 +189,7 @@ public sealed class BeverModelLoaderTests
           "identity": { "enabled": true, "capabilities": ["Login", "Logout", "Session"], "summary": { "labelSource": "Email" }, "systemTargets": [{ "name": "Identity", "kind": "SystemIdentity", "lookup": { "summaryShape": "IdLabel", "contextBound": true, "generalReadAction": false } }] },
           "roles": {{roles}},
           "entities": [{ "name": "Task", "fields": [{ "name": "Title", "type": { "kind": "Primitive", "name": "Text", "picker": null } }] }],
-          "actions": [{ "verb": "Read", "entity": "Task", "name": null, "authorizations": {{authorizations}}, "searchBy": null }]
+          "actions": [{ "verb": "Read", "entity": "Task", "name": null, "authorizations": {{authorizations}}, "searchBy": null, "transition": null }]
         }
         """));
 

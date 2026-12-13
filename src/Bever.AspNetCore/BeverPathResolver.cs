@@ -55,7 +55,10 @@ internal sealed class BeverPathResolver(BeverRuntime runtime, IBeverDatabaseProv
     {
         var copy = record.DeepClone().AsObject();
         copy.Remove(BeverPaths.ResolvedProperty);
-        await ResolveAsync(entity, [copy], cancellationToken).ConfigureAwait(false);
+        // A path that leads back to this record (a task's Parent being itself) reads the proposed values, not the stored ones.
+        var tables = new Tables(this);
+        tables.Override(entity.Model, copy);
+        await ResolveAsync(entity.Model, [copy], RequiredPaths(entity.Model), tables, cancellationToken).ConfigureAwait(false);
         return copy;
     }
 
@@ -131,6 +134,16 @@ internal sealed class BeverPathResolver(BeverRuntime runtime, IBeverDatabaseProv
     internal sealed class Tables(BeverPathResolver resolver)
     {
         private readonly Dictionary<string, Dictionary<string, JsonObject>> byEntity = new(StringComparer.Ordinal);
+        private readonly List<(EntityModel Entity, JsonObject Record)> overrides = [];
+
+        // A record that stands in for its stored version, such as the record being saved.
+        public void Override(EntityModel entity, JsonObject record)
+        {
+            if (record["id"] is JsonValue)
+            {
+                overrides.Add((entity, record));
+            }
+        }
 
         public async Task<Dictionary<string, JsonObject>> GetAsync(EntityModel entity, CancellationToken cancellationToken)
         {
@@ -140,6 +153,11 @@ internal sealed class BeverPathResolver(BeverRuntime runtime, IBeverDatabaseProv
                 records = (await resolver.Database.ListAsync(context, cancellationToken).ConfigureAwait(false))
                     .Where(record => record["id"] is JsonValue)
                     .ToDictionary(record => record["id"]!.GetValue<string>(), StringComparer.Ordinal);
+                foreach (var (overridden, record) in overrides.Where(item => item.Entity.Name == entity.Name))
+                {
+                    records[record["id"]!.GetValue<string>()] = record;
+                }
+
                 byEntity[entity.Name] = records;
             }
 

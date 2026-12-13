@@ -76,6 +76,7 @@ public sealed class TransitionCompilerTests
     [InlineData("Field Status State(Draft, Done)? = Draft", "always has a value")]
     [InlineData("Field Status State(Draft = 1, Done) = Draft", "always has a value")]
     [InlineData("Field Status State(Draft, Done) = Closed", "must be one of Draft, Done")]
+    [InlineData("Field Status State(Draft, Null) = Draft", "'Null' is a keyword in conditions")]
     public void RejectsInvalidStateFields(string field, string message)
     {
         var result = Compile($"Entity Claim\n    Field Title Text(10)\n    {field}");
@@ -96,6 +97,8 @@ public sealed class TransitionCompilerTests
     [InlineData("Action Submit Claim\n    Transition Status Draft -> Submitted\n    By Employee\n    OrderBy Title", "BEV2008", "not under a transition")]
     [InlineData("Action Submit Claim\n    Transition Status Draft -> Submitted\n    By Employee\nAction submit Claim\n    Transition Status Rejected -> Submitted\n    By Employee", "BEV2004", "Duplicate action")]
     [InlineData("Action Submit Claim\n    By Employee", "BEV2003", "give a named action a 'Transition'")]
+    [InlineData("Action SendBack Claim\n    Transition Status Submitted -> Draft\n    By Employee\nAction Sendback Claim\n    Transition Status Rejected -> Draft\n    By Employee", "BEV2004", "Duplicate action 'Sendback Claim'")]
+    [InlineData("Action update Claim\n    Transition Status Draft -> Submitted\n    By Employee", "BEV2008", "'update' is not a valid transition name")]
     public void RejectsInvalidTransitions(string action, string code, string message)
     {
         var result = Compile(Claim + "\n" + action);

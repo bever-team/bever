@@ -80,6 +80,14 @@ public sealed class BeverSqliteDatabaseTests
         Assert.Null(await database.PatchAsync("Product", id, new JsonObject { ["name"] = "Gadget" }, "Name", ["Other", "Thing"], default));
         Assert.Equal("Widget", (await database.GetAsync("Product", id, default))!["name"]!.GetValue<string>());
         Assert.Equal("Gadget", (await database.PatchAsync("Product", id, new JsonObject { ["name"] = "Gadget" }, "Name", ["Other", "Widget"], default))!["name"]!.GetValue<string>());
+
+        // The runtime guards on the modifiedOn a read returned, so it must match the stored value exactly.
+        var read = (await database.GetAsync("Product", id, default))!["modifiedOn"]!.GetValue<string>();
+        Assert.NotNull(await database.PatchAsync("Product", id, new JsonObject { ["name"] = "Gizmo" }, "ModifiedOn", [read], default));
+        Assert.Null(await database.PatchAsync("Product", id, new JsonObject { ["name"] = "Stale" }, "ModifiedOn", [read], default));
+        Assert.False(await database.DeleteAsync("Product", id, null, read, default));
+        var fresh = (await database.GetAsync("Product", id, default))!["modifiedOn"]!.GetValue<string>();
+        Assert.True(await database.DeleteAsync("Product", id, null, fresh, default));
     }
 
     [Fact]

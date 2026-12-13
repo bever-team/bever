@@ -694,7 +694,11 @@ public sealed class BeverSqliteDatabase
     public async Task<bool> DeleteAsync(string entityName, string id, CancellationToken cancellationToken)
         => await DeleteAsync(entityName, id, actorId: null, cancellationToken);
 
-    public async Task<bool> DeleteAsync(string entityName, string id, string? actorId, CancellationToken cancellationToken)
+    public Task<bool> DeleteAsync(string entityName, string id, string? actorId, CancellationToken cancellationToken) =>
+        DeleteAsync(entityName, id, actorId, expectedModifiedOn: null, cancellationToken);
+
+    // With expectedModifiedOn, the record is deleted only while it is unchanged since it was read; otherwise false, as for a missing row.
+    public async Task<bool> DeleteAsync(string entityName, string id, string? actorId, string? expectedModifiedOn, CancellationToken cancellationToken)
     {
         var entity = GetEntity(entityName);
         await using var connection = await OpenConnectionAsync(cancellationToken);
@@ -702,6 +706,18 @@ public sealed class BeverSqliteDatabase
         if (!await ActiveRecordExistsAsync(connection, transaction, entity, id, cancellationToken))
         {
             return false;
+        }
+
+        if (expectedModifiedOn is not null)
+        {
+            await using var check = connection.CreateCommand();
+            check.Transaction = (SqliteTransaction)transaction;
+            check.CommandText = $"SELECT {Quote("ModifiedOn")} FROM {Quote(entity.Name)} WHERE {Quote("Id")} = $id";
+            check.Parameters.AddWithValue("$id", id);
+            if (await check.ExecuteScalarAsync(cancellationToken) is not string stored || stored != expectedModifiedOn)
+            {
+                return false;
+            }
         }
 
         var deletedOn = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);

@@ -14,10 +14,14 @@ public interface IBeverDatabaseProvider
     Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Patches the record only while <paramref name="stateField"/> holds one of <paramref name="from"/>, atomically, so two
-    /// transitions racing from the same state cannot both apply. Null when the record is missing, deleted, or in another state.
+    /// Patches the record only while it is unchanged since it was read (its <c>modifiedOn</c> still equals
+    /// <paramref name="modifiedOn"/>), atomically, so a decision made on the stored record (a <c>When</c> condition, a
+    /// transition's From state) cannot be applied to a record that changed meanwhile. Null when missing, deleted, or changed.
     /// </summary>
-    Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken);
+    Task<JsonObject?> PatchIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, JsonObject values, CancellationToken cancellationToken);
+
+    /// <summary>Soft-deletes the record only while it is unchanged since it was read; false when missing, deleted, or changed.</summary>
+    Task<bool> DeleteIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, string? actorId, CancellationToken cancellationToken);
 
     Task<bool> DeleteAsync(BeverEntityContext entity, string id, string? actorId, CancellationToken cancellationToken);
 

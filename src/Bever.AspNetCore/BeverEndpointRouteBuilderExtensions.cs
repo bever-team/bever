@@ -69,16 +69,17 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Denied(authorizationDecision);
                     }
 
-                    var ruleErrors = validator.ValidateRules(action.Entity, evaluated);
-                    if (ruleErrors.Count > 0)
-                    {
-                        return Results.BadRequest(new { errors = ruleErrors });
-                    }
-
+                    // References are checked before rules, so a rule never reads a record the caller may not pick.
                     var referenceErrors = await references.CheckAsync(action.Entity, normalized, null, cancellationToken);
                     if (referenceErrors.Count > 0)
                     {
                         return Results.BadRequest(new { errors = referenceErrors });
+                    }
+
+                    var ruleErrors = validator.ValidateRules(action.Entity, evaluated);
+                    if (ruleErrors.Count > 0)
+                    {
+                        return Results.BadRequest(new { errors = ruleErrors });
                     }
 
                     ApplyActorFields(normalized, await authorization.GetLiveIdentityAsync(cancellationToken), created: true, modified: true, deleted: false);
@@ -169,24 +170,25 @@ public static class BeverEndpointRouteBuilderExtensions
                         updated[name] = value?.DeepClone();
                     }
 
-                    var ruleErrors = validator.ValidateRules(action.Entity, await paths.ResolvedCopyAsync(action.Entity, updated, cancellationToken));
-                    if (ruleErrors.Count > 0)
-                    {
-                        return Results.BadRequest(new { errors = ruleErrors });
-                    }
-
                     var referenceErrors = await references.CheckAsync(action.Entity, normalized, current, cancellationToken);
                     if (referenceErrors.Count > 0)
                     {
                         return Results.BadRequest(new { errors = referenceErrors });
                     }
 
+                    var ruleErrors = validator.ValidateRules(action.Entity, await paths.ResolvedCopyAsync(action.Entity, updated, cancellationToken));
+                    if (ruleErrors.Count > 0)
+                    {
+                        return Results.BadRequest(new { errors = ruleErrors });
+                    }
+
                     ApplyActorFields(normalized, await authorization.GetLiveIdentityAsync(cancellationToken), created: false, modified: true, deleted: false);
 
-                    var record = await database.PatchAsync(action.Entity, id, normalized, cancellationToken);
+                    // The decision was made on the record as read; the write applies only if it is still that record.
+                    var record = await database.PatchIfUnchangedAsync(action.Entity, id, ModifiedOn(current), normalized, cancellationToken);
                     if (record is null)
                     {
-                        return Results.NotFound();
+                        return await ChangedOrMissingAsync(database, action.Entity, id, cancellationToken);
                     }
 
                     await references.DecorateAsync(action.Entity, [record], cancellationToken);
@@ -221,9 +223,9 @@ public static class BeverEndpointRouteBuilderExtensions
                     try
                     {
                         var actorId = (await authorization.GetLiveIdentityAsync(cancellationToken))?.Id;
-                        return await database.DeleteAsync(action.Entity, id, actorId, cancellationToken)
+                        return await database.DeleteIfUnchangedAsync(action.Entity, id, ModifiedOn(current), actorId, cancellationToken)
                             ? Results.NoContent()
-                            : Results.NotFound();
+                            : await ChangedOrMissingAsync(database, action.Entity, id, cancellationToken);
                     }
                     catch (BeverSqliteDeleteRestrictedException exception)
                     {
@@ -249,10 +251,10 @@ public static class BeverEndpointRouteBuilderExtensions
         var transition = action.Model.Transition!;
         var stateField = action.Entity.Model.Fields.First(field => field.Name == transition.Field!.Segments[0]);
         var stateName = BeverEntityRequestNormalizer.GetRequestFieldName(stateField);
-        group.MapPost($"{itemRoute}/{EntityRouteName.FromActionName(action.Model.Name!)}", async Task<IResult> (string id, HttpRequest request, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+        group.MapPost($"{itemRoute}/{EntityRouteName.FromActionName(action.Model.Name!)}", async Task<IResult> (string id, HttpRequest request, BeverRuntime runtime, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
         {
             // No body or '{}', read by hand: a bound JSON body would make route matching skip requests without a JSON content type.
-            if (request.ContentLength > 0 && !await IsEmptyObjectBodyAsync(request, cancellationToken))
+            if (HasBody(request) && !await IsEmptyObjectBodyAsync(request, cancellationToken))
             {
                 return Results.BadRequest(new { errors = new[] { new BeverEntityValidationError(string.Empty, "A transition takes no input.") } });
             }
@@ -280,7 +282,7 @@ public static class BeverEndpointRouteBuilderExtensions
             var state = current[stateName]?.GetValue<string>();
             if (state is null || !transition.From.Contains(state))
             {
-                return InvalidTransition(action, state);
+                return InvalidTransition(action);
             }
 
             var values = new JsonObject { [stateName] = transition.To };
@@ -293,11 +295,19 @@ public static class BeverEndpointRouteBuilderExtensions
             }
 
             ApplyActorFields(values, await authorization.GetLiveIdentityAsync(cancellationToken), created: false, modified: true, deleted: false);
-            var record = await database.TransitionAsync(action.Entity, id, stateField.Name, transition.From, values, cancellationToken);
+            // Applies only to the record as read, so a concurrent change (another transition, an edit) cannot be overwritten.
+            var record = await database.PatchIfUnchangedAsync(action.Entity, id, ModifiedOn(current), values, cancellationToken);
             if (record is null)
             {
-                // Another request changed the state or deleted the record after it was read.
-                return InvalidTransition(action, null);
+                return await ChangedOrMissingAsync(database, action.Entity, id, cancellationToken);
+            }
+
+            // A caller who may transition but not read the record learns nothing about it.
+            await paths.ResolveAsync(action.Entity, [record], cancellationToken);
+            var read = runtime.Actions.FirstOrDefault(candidate => candidate.Entity == action.Entity && candidate.Action == BeverEntityAction.Read);
+            if (read is null || !(await authorization.AuthorizeDetailedAsync(read, id, null, record, cancellationToken)).Allowed)
+            {
+                return Results.NoContent();
             }
 
             await references.DecorateAsync(action.Entity, [record], cancellationToken);
@@ -305,15 +315,21 @@ public static class BeverEndpointRouteBuilderExtensions
         }).RequireCookieAntiforgery();
     }
 
-    private static IResult InvalidTransition(BeverActionContext action, string? state)
-    {
-        var transition = action.Model.Transition!;
-        var from = string.Join(" or ", transition.From);
-        var message = state is null
-            ? $"{action.Model.Name} needs the record to be {from}, and it changed meanwhile."
-            : $"{action.Model.Name} needs the record to be {from}, not {state}.";
-        return Results.Json(new { error = new { code = "InvalidTransition", message } }, statusCode: StatusCodes.Status409Conflict);
-    }
+    // Names only what the model declares, never the record's current state.
+    private static IResult InvalidTransition(BeverActionContext action) =>
+        Results.Json(new { error = new { code = "InvalidTransition", message = $"{action.Model.Name} needs the record to be {string.Join(" or ", action.Model.Transition!.From)}." } }, statusCode: StatusCodes.Status409Conflict);
+
+    private static string ModifiedOn(JsonObject record) => record["modifiedOn"]!.GetValue<string>();
+
+    // A guarded write found the record changed (409, after which the client reloads) or gone (404).
+    private static async Task<IResult> ChangedOrMissingAsync(IBeverDatabaseProvider database, BeverEntityContext entity, string id, CancellationToken cancellationToken) =>
+        await database.GetAsync(entity, id, cancellationToken).ConfigureAwait(false) is null
+            ? Results.NotFound()
+            : Results.Json(new { error = new { code = "RecordChanged", message = "The record changed while this request was made. Reload it and try again." } }, statusCode: StatusCodes.Status409Conflict);
+
+    // Whether a request carries a body, including a chunked one without Content-Length.
+    private static bool HasBody(HttpRequest request) =>
+        request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestBodyDetectionFeature>()?.CanHaveBody ?? request.ContentLength > 0;
 
     private static void MapLookup(RouteGroupBuilder group, BeverEntityContext entity)
     {
@@ -394,7 +410,7 @@ public static class BeverEndpointRouteBuilderExtensions
 
         group.MapPost("/_identity/logout", async Task<IResult> (HttpContext httpContext, CancellationToken cancellationToken) =>
         {
-            if (httpContext.Request.ContentLength > 0 && !await IsEmptyObjectBodyAsync(httpContext.Request, cancellationToken).ConfigureAwait(false))
+            if (HasBody(httpContext.Request) && !await IsEmptyObjectBodyAsync(httpContext.Request, cancellationToken).ConfigureAwait(false))
             {
                 return IdentityError(StatusCodes.Status400BadRequest, "ValidationFailed");
             }

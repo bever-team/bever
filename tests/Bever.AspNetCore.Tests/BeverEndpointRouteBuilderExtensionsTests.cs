@@ -1310,7 +1310,8 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
         public Task<JsonObject> CreateAsync(BeverEntityContext entity, JsonObject values, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(null);
-        public Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(null);
+        public Task<JsonObject?> PatchIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, JsonObject values, CancellationToken cancellationToken) => PatchAsync(entity, id, values, cancellationToken);
+        public Task<bool> DeleteIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, string? actorId, CancellationToken cancellationToken) => DeleteAsync(entity, id, actorId, cancellationToken);
 
         public Task<bool> DeleteAsync(BeverEntityContext entity, string id, string? actorId, CancellationToken cancellationToken) => Task.FromResult(false);
 
@@ -1334,7 +1335,8 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
         public Task<JsonObject> CreateAsync(BeverEntityContext entity, JsonObject values, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(null);
-        public Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(null);
+        public Task<JsonObject?> PatchIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, JsonObject values, CancellationToken cancellationToken) => PatchAsync(entity, id, values, cancellationToken);
+        public Task<bool> DeleteIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, string? actorId, CancellationToken cancellationToken) => DeleteAsync(entity, id, actorId, cancellationToken);
 
         public Task<bool> DeleteAsync(BeverEntityContext entity, string id, string? actorId, CancellationToken cancellationToken) => Task.FromResult(false);
 
@@ -1358,11 +1360,12 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
 
         public Task<IReadOnlyList<JsonObject>> ListAsync(BeverEntityContext entity, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<JsonObject>>([]);
 
-        public Task<JsonObject?> GetAsync(BeverEntityContext entity, string id, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(new JsonObject { ["id"] = id, ["name"] = "Widget" });
+        public Task<JsonObject?> GetAsync(BeverEntityContext entity, string id, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(new JsonObject { ["id"] = id, ["name"] = "Widget", ["modifiedOn"] = "2026-01-01T00:00:00.0000000+00:00" });
 
         public Task<JsonObject> CreateAsync(BeverEntityContext entity, JsonObject values, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken) => Task.FromResult<JsonObject?>(null);
+        public Task<JsonObject?> PatchIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, JsonObject values, CancellationToken cancellationToken) => PatchAsync(entity, id, values, cancellationToken);
+        public Task<bool> DeleteIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, string? actorId, CancellationToken cancellationToken) => DeleteAsync(entity, id, actorId, cancellationToken);
         public Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken)
         {
             PatchCalls++;

@@ -25,8 +25,11 @@ public sealed class SqliteBeverDatabaseProvider : IBeverDatabaseProvider
     public Task<JsonObject?> PatchAsync(BeverEntityContext entity, string id, JsonObject values, CancellationToken cancellationToken) =>
         database.PatchAsync(entity.Model.Name, id, NormalizeEnums(entity, values), cancellationToken);
 
-    public Task<JsonObject?> TransitionAsync(BeverEntityContext entity, string id, string stateField, IReadOnlyList<string> from, JsonObject values, CancellationToken cancellationToken) =>
-        database.PatchAsync(entity.Model.Name, id, values, stateField, from, cancellationToken);
+    public Task<JsonObject?> PatchIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, JsonObject values, CancellationToken cancellationToken) =>
+        database.PatchAsync(entity.Model.Name, id, NormalizeEnums(entity, values), "ModifiedOn", [modifiedOn], cancellationToken);
+
+    public Task<bool> DeleteIfUnchangedAsync(BeverEntityContext entity, string id, string modifiedOn, string? actorId, CancellationToken cancellationToken) =>
+        database.DeleteAsync(entity.Model.Name, id, actorId, modifiedOn, cancellationToken);
 
     public Task<bool> DeleteAsync(BeverEntityContext entity, string id, string? actorId, CancellationToken cancellationToken) =>
         database.DeleteAsync(entity.Model.Name, id, actorId, cancellationToken);

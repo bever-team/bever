@@ -45,7 +45,7 @@ public sealed class BeverPathTests
             Action("Read", "Department", new AuthorizationModel("Path", Path("Head"))),
             Action("Pick", "Department", new AuthorizationModel("Authenticated", null)),
             Action("Create", "Category", new AuthorizationModel("Authenticated", null)),
-            Action("Read", "Category", new AuthorizationModel("Authenticated", null)),
+            Action("Read", "Category", new AuthorizationModel("Authenticated", null, null, new ExpressionModel("Compare", "!=", [Field("Name"), new ExpressionModel("Literal", literal: new LiteralValueModel("Text", "Secret"))]))),
             Action("Create", "Claim", new AuthorizationModel("Path", Path("Employee"))),
             Action("Read", "Claim", new AuthorizationModel("Path", Path("Employee")), new AuthorizationModel("Path", Path("Department", "Head"))),
             new ActionModel { Verb = "Transition", Entity = "Claim", Name = "Submit", Authorizations = [new AuthorizationModel("Path", Path("Employee"))], Transition = new TransitionModel(Path("Status"), ["Draft"], "Submitted") },
@@ -79,6 +79,11 @@ public sealed class BeverPathTests
         var overLimit = await ada.PostAsJsonAsync("/api/v1/expenses", new { claim = trip, category = meals, merchant = "Steakhouse", amount = 140 });
         Assert.Equal(HttpStatusCode.BadRequest, overLimit.StatusCode);
         Assert.Contains("\"field\":\"amount\",\"message\":\"Amount is over the category limit\"", await overLimit.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        // A reference the caller may not pick is refused as unavailable before any rule reads it.
+        var secret = await CreateAsync(ada, "categories", new { name = "Secret", limitPerItem = 1 });
+        var hidden = await ada.PostAsJsonAsync("/api/v1/expenses", new { claim = trip, category = secret, merchant = "Bar", amount = 50 });
+        Assert.Equal("""{"errors":[{"field":"category","message":"The selected record is unavailable."}]}""", await hidden.Content.ReadAsStringAsync());
+
         var dinner = await CreateAsync(ada, "expenses", new { claim = trip, category = meals, merchant = "Bistro", amount = 60 });
         await CreateAsync(ada, "expenses", new { claim = trip, category = travel, merchant = "Railway", amount = 900 });
         await CreateAsync(ada, "expenses", new { claim = visit, category = travel, merchant = "Taxi", amount = 30 });

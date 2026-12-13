@@ -27,7 +27,7 @@ public sealed class BeverTransitionTests
         BeverLanguageVersion = BeverModel.LanguageVersion,
         SemanticModelVersion = BeverModel.ModelVersion,
         Identity = Identity,
-        Roles = [new RoleModel { Name = "Finance" }],
+        Roles = [new RoleModel { Name = "Finance" }, new RoleModel { Name = "Clerk" }],
         Entities =
         [
             new EntityModel
@@ -59,7 +59,8 @@ public sealed class BeverTransitionTests
             new ActionModel { Verb = "Update", Entity = "Claim", Authorizations = [Owner] },
             Transition("Submit", ["Draft", "Rejected"], "Submitted", Owner),
             Transition("Approve", ["Submitted"], "Approved", Finance),
-            Transition("Reject", ["Submitted"], "Rejected", Finance)
+            Transition("Reject", ["Submitted"], "Rejected", Finance),
+            Transition("Escalate", ["Submitted"], "Approved", new AuthorizationModel("Role", null, "Clerk"))
         ]
     };
 
@@ -89,7 +90,7 @@ public sealed class BeverTransitionTests
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
         var error = (await again.Content.ReadFromJsonAsync<JsonObject>())!["error"]!;
         Assert.Equal("InvalidTransition", error["code"]!.GetValue<string>());
-        Assert.Equal("Submit needs the record to be Draft or Rejected, not Submitted.", error["message"]!.GetValue<string>());
+        Assert.Equal("Submit needs the record to be Draft or Rejected.", error["message"]!.GetValue<string>());
 
         Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(ada, $"/api/v1/claims/{id}/approve")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PostAsync(bob, $"/api/v1/claims/{id}/reject")).StatusCode);
@@ -97,6 +98,41 @@ public sealed class BeverTransitionTests
         Assert.Equal(HttpStatusCode.OK, (await PostAsync(bob, $"/api/v1/claims/{id}/approve")).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(bob, $"/api/v1/claims/{id}/reject")).StatusCode);
         Assert.Equal("Approved", (await ada.GetFromJsonAsync<JsonObject>($"/api/v1/claims/{id}"))!["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ACallerWhoMayTransitionButNotReadLearnsNothingAboutTheRecord()
+    {
+        var (app, store) = await StartAsync();
+        await using var _app = app;
+        var (ada, adaId) = await RegisterAsync(app, "ada@example.com");
+        var (cem, cemId) = await RegisterAsync(app, "cem@example.com");
+        store.AddRole(cemId, "Clerk");
+        var id = (await CreateAsync(ada, "Hotel", adaId))["id"]!.GetValue<string>();
+
+        var early = await PostAsync(cem, $"/api/v1/claims/{id}/escalate");
+        Assert.Equal(HttpStatusCode.Conflict, early.StatusCode);
+        Assert.DoesNotContain("Draft", await early.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        await PostAsync(ada, $"/api/v1/claims/{id}/submit");
+        var escalated = await PostAsync(cem, $"/api/v1/claims/{id}/escalate");
+        Assert.Equal(HttpStatusCode.NoContent, escalated.StatusCode);
+        Assert.Equal(string.Empty, await escalated.Content.ReadAsStringAsync());
+        Assert.Equal("Approved", (await ada.GetFromJsonAsync<JsonObject>($"/api/v1/claims/{id}"))!["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AChunkedBodyWithFieldsIsRefused()
+    {
+        var (app, _) = await StartAsync();
+        await using var _app = app;
+        var (ada, adaId) = await RegisterAsync(app, "ada@example.com");
+        var id = (await CreateAsync(ada, "Hotel", adaId))["id"]!.GetValue<string>();
+        var chunked = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes("""{ "title": "x" }""")));
+        chunked.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await ada.PostAsync($"/api/v1/claims/{id}/submit", chunked)).StatusCode);
+        Assert.Equal("Draft", (await ada.GetFromJsonAsync<JsonObject>($"/api/v1/claims/{id}"))!["status"]!.GetValue<string>());
     }
 
     [Fact]
@@ -138,14 +174,21 @@ public sealed class BeverTransitionTests
     }
 
     [Fact]
-    public async Task TheGuardedWriteRefusesARecordThatLeftItsState()
+    public async Task TheGuardedWriteRefusesARecordThatChangedSinceItWasRead()
     {
         var provider = new InMemoryBeverDatabaseProvider();
         var entity = new BeverEntityContext(Model.Entities[0], "claims");
-        var id = (await provider.CreateAsync(entity, new JsonObject { ["title"] = "Taxi", ["status"] = "Approved" }, default))["id"]!.GetValue<string>();
+        var created = await provider.CreateAsync(entity, new JsonObject { ["title"] = "Taxi", ["status"] = "Submitted" }, default);
+        var id = created["id"]!.GetValue<string>();
+        var read = created["modifiedOn"]!.GetValue<string>();
+        await Task.Delay(5);
+        await provider.PatchAsync(entity, id, new JsonObject { ["status"] = "Approved" }, default);
 
-        Assert.Null(await provider.TransitionAsync(entity, id, "Status", ["Submitted"], new JsonObject { ["status"] = "Rejected" }, default));
-        Assert.Equal("Draft", (await provider.TransitionAsync(entity, id, "Status", ["Approved"], new JsonObject { ["status"] = "Draft" }, default))!["status"]!.GetValue<string>());
+        Assert.Null(await provider.PatchIfUnchangedAsync(entity, id, read, new JsonObject { ["status"] = "Rejected" }, default));
+        Assert.False(await provider.DeleteIfUnchangedAsync(entity, id, read, null, default));
+        var current = (await provider.GetAsync(entity, id, default))!;
+        Assert.Equal("Approved", current["status"]!.GetValue<string>());
+        Assert.NotNull(await provider.PatchIfUnchangedAsync(entity, id, current["modifiedOn"]!.GetValue<string>(), new JsonObject { ["title"] = "Taxi home" }, default));
     }
 
     private static ExpressionModel Field(string name) => new("Field", path: new ReferencePathModel([name]));
