@@ -26,10 +26,12 @@ internal sealed class BeverReferences(BeverRuntime runtime, BeverAuthorizationEv
                 ?? actions.FirstOrDefault(action => action.Action == BeverEntityAction.Read);
     }
 
-    public async Task<IReadOnlyList<BeverEntityValidationError>> CheckAsync(BeverEntityContext entity, JsonObject values, JsonObject? current, CancellationToken cancellationToken)
+    // 'current' exempts references left unchanged from the check; pass it only when the caller may read that record,
+    // or resubmitting a stored ID would confirm it. 'only' limits the check to these fields.
+    public async Task<IReadOnlyList<BeverEntityValidationError>> CheckAsync(BeverEntityContext entity, JsonObject values, JsonObject? current, CancellationToken cancellationToken, IReadOnlyCollection<string>? only = null)
     {
         var errors = new List<BeverEntityValidationError>();
-        foreach (var field in entity.Model.Fields.Where(IsSingleTargetRelationship))
+        foreach (var field in entity.Model.Fields.Where(IsSingleTargetRelationship).Where(field => only?.Contains(field.Name) ?? true))
         {
             var name = BeverEntityRequestNormalizer.GetRequestFieldName(field);
             var id = StringValue(values[name]);

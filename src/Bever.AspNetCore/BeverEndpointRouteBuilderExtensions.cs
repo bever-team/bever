@@ -60,9 +60,11 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Results.BadRequest(new { errors = validation.Errors });
                     }
 
-                    // References come first: owner rules and rules may read paths through them ('Claim/Employee'), and must
-                    // never read a record the caller may not pick. A missing, deleted, or unpickable target reads the same.
-                    var referenceErrors = await references.CheckAsync(action.Entity, normalized, null, cancellationToken);
+                    // References that owner rules follow ('By Claim/Employee') are checked first, so the owner decision never
+                    // reads a record the caller may not pick; a missing, deleted, or unpickable target reads the same.
+                    // The others wait until the caller is authorized, so a refused caller learns nothing about them.
+                    var followed = action.Model.Authorizations.Where(rule => rule.Path is { Segments.Count: > 1 }).Select(rule => rule.Path!.Segments[0]).ToHashSet(StringComparer.Ordinal);
+                    var referenceErrors = await references.CheckAsync(action.Entity, normalized, null, cancellationToken, followed);
                     if (referenceErrors.Count > 0)
                     {
                         return Results.BadRequest(new { errors = referenceErrors });
@@ -74,6 +76,13 @@ public static class BeverEndpointRouteBuilderExtensions
                     if (!authorizationDecision.Allowed)
                     {
                         return Denied(authorizationDecision);
+                    }
+
+                    // The remaining references, before rules so a rule never reads a record the caller may not pick.
+                    referenceErrors = await references.CheckAsync(action.Entity, normalized, null, cancellationToken, action.Entity.Model.Fields.Select(field => field.Name).Where(name => !followed.Contains(name)).ToList());
+                    if (referenceErrors.Count > 0)
+                    {
+                        return Results.BadRequest(new { errors = referenceErrors });
                     }
 
                     var ruleErrors = validator.ValidateRules(action.Entity, evaluated);
@@ -175,7 +184,10 @@ public static class BeverEndpointRouteBuilderExtensions
                         updated[name] = value?.DeepClone();
                     }
 
-                    var referenceErrors = await references.CheckAsync(action.Entity, normalized, current, cancellationToken);
+                    // A caller who may change but not read the record learns nothing from the checks: unchanged references are
+                    // checked like new ones, and rule messages (which describe the record) become one generic error.
+                    var readable = await MayReadAsync(runtime, authorization, paths, action.Entity, current, cancellationToken);
+                    var referenceErrors = await references.CheckAsync(action.Entity, normalized, readable ? current : null, cancellationToken);
                     if (referenceErrors.Count > 0)
                     {
                         return Results.BadRequest(new { errors = referenceErrors });
@@ -184,7 +196,9 @@ public static class BeverEndpointRouteBuilderExtensions
                     var ruleErrors = validator.ValidateRules(action.Entity, await paths.ResolvedCopyAsync(action.Entity, updated, cancellationToken));
                     if (ruleErrors.Count > 0)
                     {
-                        return Results.BadRequest(new { errors = ruleErrors });
+                        return readable
+                            ? Results.BadRequest(new { errors = ruleErrors })
+                            : Results.BadRequest(new { errors = new[] { new BeverEntityValidationError(string.Empty, "The record's rules do not allow this change.") } });
                     }
 
                     ApplyActorFields(normalized, await authorization.GetLiveIdentityAsync(cancellationToken), created: false, modified: true, deleted: false);

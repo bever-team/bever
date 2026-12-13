@@ -117,6 +117,17 @@ public sealed class BeverPathTests
         Assert.Equal(["Taxi"], found!["items"]!.AsArray().Select(item => item!["label"]!.GetValue<string>()));
     }
 
+    [Fact]
+    public void APathThatCannotBeFollowedIsUnknownNotEmpty()
+    {
+        var expense = Model.Entities.Single(entity => entity.Name == "Expense");
+        var titleIsEmpty = new ExpressionModel("Compare", "=", [Field("Claim", "Title"), new ExpressionModel("Null")]);
+        var scope = new BeverRowScope(null, [], [], [new BeverScopeCondition(Model, expense, titleIsEmpty, null)]);
+
+        Assert.False(scope.Allows(new JsonObject { ["id"] = "e1", ["_resolved"] = new JsonObject() }));
+        Assert.True(scope.Allows(new JsonObject { ["id"] = "e1", ["_resolved"] = new JsonObject { ["Claim/Title"] = null } }));
+    }
+
     private static string[] Actions(JsonObject record) =>
         record["_actions"]!.AsArray().Select(item => item!.GetValue<string>()).ToArray();
 

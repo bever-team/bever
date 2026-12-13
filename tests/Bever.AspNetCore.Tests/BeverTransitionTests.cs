@@ -160,6 +160,25 @@ public sealed class BeverTransitionTests
         Assert.Throws<InvalidOperationException>(() => new BeverRuntime(model));
     }
 
+    [Fact]
+    public void TheRuntimeRefusesShapesTheCompilerNeverEmits()
+    {
+        BeverModel Copy() => JsonSerializer.Deserialize<BeverModel>(JsonSerializer.Serialize(Model, Json), Json)!;
+        var typedState = Copy();
+        typedState.Entities[0].Fields.Single(field => field.Name == "Status").Type!.Name = "Boolean";
+        var nullOrder = Copy();
+        nullOrder.Entities[0].Rules[0].Condition!.Operands[0] = new ExpressionModel("Compare", "<", [Field("Title"), new ExpressionModel("Null")]);
+        var badOrder = Copy();
+        badOrder.Actions.Single(action => action.Verb == "Read").OrderBy = new OrderByModel(new ReferencePathModel(["Title", "Name"]), "Asc");
+        var named = Copy();
+        named.Actions.Single(action => action.Name == "Submit").Name = "Transition";
+
+        foreach (var model in new[] { typedState, nullOrder, badOrder, named })
+        {
+            Assert.Throws<InvalidOperationException>(() => new BeverRuntime(model));
+        }
+    }
+
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     [Fact]

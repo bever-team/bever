@@ -88,7 +88,16 @@ internal sealed class BeverPathResolver(BeverRuntime runtime, IBeverDatabaseProv
             foreach (var path in paths)
             {
                 var target = await FollowAsync(entity, record, path[..^1], tables, cancellationToken).ConfigureAwait(false);
-                resolved[BeverPaths.Text(path)] = target?.Record[JsonNamingPolicy.CamelCase.ConvertName(path[^1])]?.DeepClone();
+                // A path that cannot be followed (an empty or deleted hop) is left out, which conditions read as unknown;
+                // a followed path whose field is empty is present with null.
+                if (target is null)
+                {
+                    resolved.Remove(BeverPaths.Text(path));
+                }
+                else
+                {
+                    resolved[BeverPaths.Text(path)] = target.Value.Record[JsonNamingPolicy.CamelCase.ConvertName(path[^1])]?.DeepClone();
+                }
             }
 
             record[BeverPaths.ResolvedProperty] = resolved;

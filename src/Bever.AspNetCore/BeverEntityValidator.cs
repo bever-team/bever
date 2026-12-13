@@ -73,10 +73,20 @@ internal sealed class BeverEntityValidator(BeverRuntime runtime)
     private static bool? Compare(ExpressionModel expression, BeverModel model, EntityModel entity, JsonObject record)
     {
         var field = ComparedField(expression, model, entity);
+        if (expression.Operands.Any(operand => operand.Kind == "Field" && !BeverPaths.Reaches(record, operand.Path!.Segments)))
+        {
+            return null;
+        }
+
         if (expression.Operands.Any(operand => operand.Kind == "Null"))
         {
             var isNull = ValueOf(expression.Operands.First(operand => operand.Kind == "Field"), field, entity, record) is null;
-            return expression.Operator == "=" ? isNull : !isNull;
+            return expression.Operator switch
+            {
+                "=" => isNull,
+                "!=" => !isNull,
+                _ => throw new InvalidOperationException($"Null compares only with '=' or '!=', not '{expression.Operator}'.")
+            };
         }
 
         var left = ValueOf(expression.Operands[0], field, entity, record);

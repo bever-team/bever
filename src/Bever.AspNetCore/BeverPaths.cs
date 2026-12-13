@@ -19,6 +19,10 @@ internal static class BeverPaths
 
     public static JsonNode? Read(JsonObject record, string path) => Read(record, path.Split('/'));
 
+    // Whether the record's path could be followed: false when a relationship on the way is empty or its record is gone.
+    public static bool Reaches(JsonObject record, IReadOnlyList<string> segments) =>
+        segments.Count == 1 || (record[ResolvedProperty] as JsonObject)?.ContainsKey(Text(segments)) == true;
+
     // The field a path ends at, following each relationship to its target entity.
     public static FieldModel? Field(BeverModel model, EntityModel entity, IReadOnlyList<string> segments)
     {

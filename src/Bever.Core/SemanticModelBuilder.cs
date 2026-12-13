@@ -496,7 +496,7 @@ public sealed class SemanticModelBuilder
     private ActionModel? BuildTransitionAction(ActionDeclarationSyntax actionSyntax, string name, EntityModel entity, bool identityEnabled)
     {
         var clauses = actionSyntax.Members.OfType<TransitionClauseSyntax>().ToList();
-        if (new[] { "Create", "Read", "Update", "Delete", "Pick", "Crud" }.Contains(name, StringComparer.OrdinalIgnoreCase) || !IsIdentifier(name))
+        if (new[] { "Create", "Read", "Update", "Delete", "Pick", "Crud", "Transition" }.Contains(name, StringComparer.OrdinalIgnoreCase) || !IsIdentifier(name))
         {
             diagnostics.Report("BEV2008", DiagnosticSeverity.Error, $"A transition is a named action such as 'Action Submit {entity.Name}'; '{name}' is not a valid transition name.", actionSyntax.Span);
             return null;

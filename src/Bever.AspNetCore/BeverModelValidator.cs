@@ -23,6 +23,9 @@ internal static class BeverModelValidator
     private static readonly HashSet<string> Placements =
         new(["Navigation", "ListingToolbar", "ListingRow", "DetailsToolbar"], StringComparer.Ordinal);
 
+    // Names a transition may not take, the same set the compiler refuses.
+    private static readonly string[] ReservedTransitionNames = ["Create", "Read", "Update", "Delete", "Pick", "Crud", "Transition"];
+
     private static readonly HashSet<string> ActionVerbs =
         new(["Create", "Read", "Update", "Delete", "Pick", "Transition"], StringComparer.Ordinal);
 
@@ -86,7 +89,7 @@ internal static class BeverModelValidator
                 Fail(modelPath, $"actions[{actionIndex}].name", "only Pick and Transition actions may carry a name, and it must be an identifier");
             }
 
-            if ((action.Verb == "Transition") != (action.Transition is not null) || (action.Verb == "Transition" && (action.Name is null || ActionVerbs.Contains(action.Name, StringComparer.OrdinalIgnoreCase) || string.Equals(action.Name, "Crud", StringComparison.OrdinalIgnoreCase))))
+            if ((action.Verb == "Transition") != (action.Transition is not null) || (action.Verb == "Transition" && (action.Name is null || ReservedTransitionNames.Contains(action.Name, StringComparer.OrdinalIgnoreCase))))
             {
                 Fail(modelPath, $"actions[{actionIndex}].transition", "a Transition action needs a name and a transition, and only it may have one");
             }
@@ -133,7 +136,9 @@ internal static class BeverModelValidator
                 {
                     "Primitive" => SupportedPrimitiveTypes.Contains(field.Type.Name ?? string.Empty),
                     "Enum" => field.Type.Options is { Count: > 0 },
-                    "State" => field.Type.Options is { Count: > 0 } options && !field.Type.Nullable && options.All(option => option.Value is null) &&
+                    "State" => field.Type.Options is { Count: > 0 } options && !field.Type.Nullable && field.Type.Name is null &&
+                        options.All(option => option.Value is null && option.Name.Length > 0 && char.IsAsciiLetter(option.Name[0]) && option.Name.All(char.IsAsciiLetterOrDigit)) &&
+                        options.Select(option => option.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == options.Count &&
                         field.DefaultValue is { Kind: "Identifier" } initial && options.Any(option => option.Name == initial.Value?.ToString()),
                     "Relationship" => true,
                     _ => false
@@ -173,6 +178,17 @@ internal static class BeverModelValidator
 
         ValidateActionAuthorizations(model, fieldsByEntity, modelPath);
         ValidateActionSearchBy(model, fieldsByEntity, modelPath);
+        for (var actionIndex = 0; actionIndex < model.Actions.Count; actionIndex++)
+        {
+            if (model.Actions[actionIndex].OrderBy?.Path is { Segments: not ["CreatedOn"] and not ["ModifiedOn"] } orderBy)
+            {
+                ValidatePath(model, model.Actions[actionIndex].Entity, orderBy, $"actions[{actionIndex}].orderBy.path", modelPath, out var sorted);
+                if (sorted.Type?.Kind is not ("Primitive" or "Enum" or "State"))
+                {
+                    Fail(modelPath, $"actions[{actionIndex}].orderBy.path", "orderBy must name a sortable field, not a relationship");
+                }
+            }
+        }
         ValidateTransitions(model, fieldsByEntity, modelPath);
         ValidatePickableForms(model, modelPath);
         ValidateTargetLabels(model, modelPath);
@@ -187,7 +203,8 @@ internal static class BeverModelValidator
         {
             "And" or "Or" => operands.Count >= 2,
             "Not" => operands.Count == 1,
-            "Compare" => operands.Count == 2 && expression.Operator is "=" or "!=" or "<" or "<=" or ">" or ">=" && operands.Any(operand => operand.Kind == "Field"),
+            "Compare" => operands.Count == 2 && expression.Operator is "=" or "!=" or "<" or "<=" or ">" or ">=" && operands.Any(operand => operand.Kind == "Field") &&
+                (expression.Operator is "=" or "!=" || operands.All(operand => operand.Kind != "Null")),
             "In" => operands.Count >= 2 && operands[0].Kind == "Field" && operands.Skip(1).All(operand => operand.Kind == "Literal"),
             _ => false
         };

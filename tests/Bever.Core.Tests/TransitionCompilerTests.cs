@@ -99,6 +99,7 @@ public sealed class TransitionCompilerTests
     [InlineData("Action Submit Claim\n    By Employee", "BEV2003", "give a named action a 'Transition'")]
     [InlineData("Action SendBack Claim\n    Transition Status Submitted -> Draft\n    By Employee\nAction Sendback Claim\n    Transition Status Rejected -> Draft\n    By Employee", "BEV2004", "Duplicate action 'Sendback Claim'")]
     [InlineData("Action update Claim\n    Transition Status Draft -> Submitted\n    By Employee", "BEV2008", "'update' is not a valid transition name")]
+    [InlineData("Action Transition Claim\n    Transition Status Draft -> Submitted\n    By Employee", "BEV2008", "'Transition' is not a valid transition name")]
     public void RejectsInvalidTransitions(string action, string code, string message)
     {
         var result = Compile(Claim + "\n" + action);
