@@ -181,7 +181,7 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
     [Fact]
     public async Task CreateFillsDefaultValuesBeforePersisting()
     {
-        using var app = CreateApp(new ActionModel { Verb = "Create", Entity = "SalesOrder" });
+        using var app = CreateApp(new ActionModel { Verb = "Create", Entity = "SalesOrder" }, new ActionModel { Verb = "Read", Entity = "SalesOrder" });
         app.MapBeverApi();
         using var client = await CreateClientAsync(app);
 
@@ -197,7 +197,7 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
     [Fact]
     public async Task CreateRejectsMissingRequiredFields()
     {
-        using var app = CreateApp(new ActionModel { Verb = "Create", Entity = "SalesOrder" });
+        using var app = CreateApp(new ActionModel { Verb = "Create", Entity = "SalesOrder" }, new ActionModel { Verb = "Read", Entity = "SalesOrder" });
         app.MapBeverApi();
         using var client = await CreateClientAsync(app);
 
@@ -238,6 +238,7 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
     {
         using var app = CreateApp(
             new ActionModel { Verb = "Create", Entity = "SalesOrder" },
+            new ActionModel { Verb = "Read", Entity = "SalesOrder" },
             new ActionModel { Verb = "Update", Entity = "SalesOrder" });
         app.MapBeverApi();
         using var client = await CreateClientAsync(app);
@@ -254,6 +255,7 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
     {
         using var app = CreateApp(
             new ActionModel { Verb = "Create", Entity = "SalesOrder" },
+            new ActionModel { Verb = "Read", Entity = "SalesOrder" },
             new ActionModel { Verb = "Update", Entity = "SalesOrder" });
         app.MapBeverApi();
         using var client = await CreateClientAsync(app);
@@ -268,7 +270,8 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
     }
 
     [Theory]
-    [InlineData("Update", "PATCH", HttpStatusCode.OK)]
+    // Without Read, the caller may change the record but not see it, so the update answers 204 with no body.
+    [InlineData("Update", "PATCH", HttpStatusCode.NoContent)]
     [InlineData("Delete", "DELETE", HttpStatusCode.NoContent)]
     public async Task MutationOnlyActionExecutesWithoutPublishingReadRoutes(string verb, string method, HttpStatusCode allowedStatus)
     {
@@ -294,9 +297,8 @@ public sealed class BeverEndpointRouteBuilderExtensionsTests
         Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);
         if (method == "PATCH")
         {
-            var updated = await mutation.Content.ReadFromJsonAsync<JsonObject>();
-            Assert.Equal("Changed", updated!["name"]!.GetValue<string>());
-            Assert.Equal(id, updated["id"]!.GetValue<string>());
+            Assert.Equal(string.Empty, await mutation.Content.ReadAsStringAsync());
+            Assert.Equal("Changed", (await provider.GetAsync(Assert.Single(runtime.Entities), id, CancellationToken.None))!["name"]!.GetValue<string>());
         }
 
         Assert.True(Enum.TryParse<BeverEntityAction>(verb, out var action));

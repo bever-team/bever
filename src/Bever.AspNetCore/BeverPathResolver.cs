@@ -47,8 +47,21 @@ internal sealed class BeverPathResolver(BeverRuntime runtime, IBeverDatabaseProv
         return paths;
     }
 
+    // A path that returns to one of these records (a self-referencing parent) reads the record as given, the same
+    // snapshot the caller authorizes and returns, never a version reloaded later.
     public Task ResolveAsync(BeverEntityContext entity, IReadOnlyList<JsonObject> records, CancellationToken cancellationToken) =>
-        ResolveAsync(entity.Model, records, RequiredPaths(entity.Model), new Tables(this), cancellationToken);
+        ResolveAsync(entity.Model, records, RequiredPaths(entity.Model), Snapshot(entity.Model, records), cancellationToken);
+
+    internal Tables Snapshot(EntityModel entity, IReadOnlyList<JsonObject> records)
+    {
+        var tables = new Tables(this);
+        foreach (var record in records)
+        {
+            tables.Override(entity, record);
+        }
+
+        return tables;
+    }
 
     // A copy of a record (stored, or a request's values) that carries its resolved paths, for rules and authorization.
     public async Task<JsonObject> ResolvedCopyAsync(BeverEntityContext entity, JsonObject record, CancellationToken cancellationToken)

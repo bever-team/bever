@@ -110,6 +110,7 @@ public sealed class BeverRuleTests
             Actions =
             [
                 new ActionModel { Verb = "Create", Entity = "Refund", Authorizations = anyone },
+                new ActionModel { Verb = "Read", Entity = "Refund", Authorizations = anyone },
                 new ActionModel { Verb = "Update", Entity = "Refund", Authorizations = anyone }
             ]
         };

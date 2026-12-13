@@ -733,6 +733,13 @@ public sealed class SemanticModelBuilder
         {
             // A state always has a value and is never written by requests, so neither '?' nor integer option values apply.
             var options = ParseEnumOptions(argumentText ?? string.Empty, span);
+            // Conditions read these words as keywords, so a state with such a name could never be compared.
+            if (options?.FirstOrDefault(option => option.Name is "Null" or "Today" or "Now" or "True" or "False" or "And" or "Or" or "Not" or "In") is { } keyword)
+            {
+                diagnostics.Report("BEV3035", DiagnosticSeverity.Error, $"'{keyword.Name}' is a keyword in conditions and cannot be a state name.", span);
+                return null;
+            }
+
             if (options is not null && (nullable || options.Any(option => option.Value is not null)))
             {
                 diagnostics.Report("BEV3037", DiagnosticSeverity.Error, "A State field always has a value and its states are plain names: 'State(Draft, Submitted) = Draft', without '?' or '= <number>'.", span);
@@ -974,13 +981,6 @@ public sealed class SemanticModelBuilder
             if (!names.Add(parts[0]))
             {
                 diagnostics.Report("BEV3035", DiagnosticSeverity.Error, $"Duplicate enum option '{parts[0]}'.", span);
-                return null;
-            }
-
-            // Conditions read these words as keywords, so an option with such a name could never be compared.
-            if (parts[0] is "Null" or "Today" or "Now" or "True" or "False" or "And" or "Or" or "Not" or "In")
-            {
-                diagnostics.Report("BEV3035", DiagnosticSeverity.Error, $"'{parts[0]}' is a keyword in conditions and cannot be an option name.", span);
                 return null;
             }
 

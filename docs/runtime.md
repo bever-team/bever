@@ -24,7 +24,11 @@ The `409` names only the states the transition leaves, never the record's curren
 
 ## Writes
 
-Update, delete, and transitions decide on the record as read: its `When` conditions, owner rules, and From state. The write then applies only if the record is unchanged since that read (`IBeverDatabaseProvider.PatchIfUnchangedAsync` and `DeleteIfUnchangedAsync`, guarded by `ModifiedOn`; SQLite: `UPDATE … WHERE "ModifiedOn" = …`). If another request changed it meanwhile, the answer is `409 { "error": { "code": "RecordChanged" } }` and the client reloads; if it is gone, `404`. Submitted references are checked against their pickers before entity rules run, so a rule never reads a record the caller may not pick. Limitation: the guard covers the record itself; a related record that a path reads (`When Claim/Status = Draft` on an expense) can change between the check and the write. Close that gap with provider transactions when providers gain them.
+Update, delete, and transitions decide on the record as read: its `When` conditions, owner rules, and From state. The write then applies only if the record is unchanged since that read (`IBeverDatabaseProvider.PatchIfUnchangedAsync` and `DeleteIfUnchangedAsync`, guarded by `ModifiedOn`; SQLite: `UPDATE … WHERE "ModifiedOn" = …`). If another request changed it meanwhile, the answer is `409 { "error": { "code": "RecordChanged" } }` and the client reloads; if it is gone, `404`. Every record write gives `ModifiedOn` a strictly later value (per process), and SQLite returns the row from the same `UPDATE … RETURNING` statement.
+
+Submitted references are checked against their pickers before authorization and entity rules on create, and before rules on update, so neither ever reads a record the caller may not pick: a missing, deleted, or unpickable target is the same `"The selected record is unavailable."`.
+
+A write's response shows the record only to a caller who may `Read` it: otherwise create answers `201` with a `Location` and no body, and update and transitions `204`. A transition refused by an entity rule shows the rule's message only to such a caller; others get a generic validation error. Limitation: the guard covers the record itself; a related record that a path reads (`When Claim/Status = Draft` on an expense) can change between the check and the write. Close that gap with provider transactions when providers gain them.
 
 ## Paths through relationships
 

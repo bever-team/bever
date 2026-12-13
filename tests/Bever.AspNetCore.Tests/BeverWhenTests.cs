@@ -107,7 +107,8 @@ public sealed class BeverWhenTests
 
         Assert.Equal(HttpStatusCode.Forbidden, (await bob.PatchAsJsonAsync($"/api/v1/claims/{noAmount}", new { title = "x" })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await bob.PatchAsJsonAsync($"/api/v1/claims/{small}", new { title = "x" })).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await bob.PatchAsJsonAsync($"/api/v1/claims/{large}", new { title = "Flight to Lisbon" })).StatusCode);
+        // Finance may change the draft but not read it yet, so the update answers 204 with no body.
+        Assert.Equal(HttpStatusCode.NoContent, (await bob.PatchAsJsonAsync($"/api/v1/claims/{large}", new { title = "Flight to Lisbon" })).StatusCode);
     }
 
     private static AuthorizationModel Owner(ExpressionModel? condition = null) => new("Path", new ReferencePathModel(["Employee"]), null, condition);

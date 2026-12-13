@@ -620,7 +620,7 @@ public sealed class BeverSqliteDatabase
     {
         var entity = GetEntity(entityName);
         var id = Guid.NewGuid().ToString("N");
-        var now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        var now = NextRecordTimestamp();
         var storedValues = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["Id"] = id,
@@ -681,14 +681,12 @@ public sealed class BeverSqliteDatabase
             command.Parameters.AddWithValue($"$p{index}", ToDatabaseValue(fields[index], value) ?? DBNull.Value);
         }
 
-        command.Parameters.AddWithValue("$modifiedOn", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$modifiedOn", NextRecordTimestamp());
         command.Parameters.AddWithValue("$id", id);
-        if (await command.ExecuteNonQueryAsync(cancellationToken) == 0)
-        {
-            return null;
-        }
-
-        return await GetAsync(entityName, id, cancellationToken);
+        // The row as this write left it, read in the same statement: a later write or delete cannot change what is returned.
+        command.CommandText += $" RETURNING {ColumnList(entity)}";
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? ReadRecord(reader, entity) : null;
     }
 
     public async Task<bool> DeleteAsync(string entityName, string id, CancellationToken cancellationToken)
@@ -720,7 +718,7 @@ public sealed class BeverSqliteDatabase
             }
         }
 
-        var deletedOn = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        var deletedOn = NextRecordTimestamp();
         await ValidateDeleteAllowedAsync(connection, transaction, entity, id, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         await SoftDeleteAsync(connection, transaction, entity, id, deletedOn, actorId, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -812,6 +810,24 @@ public sealed class BeverSqliteDatabase
     private static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
 
     private static string Now() => DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+
+    private static long lastRecordTicks;
+
+    // ModifiedOn is the token guarded writes compare, so every record write gets a strictly later value, even when
+    // two writes land in the same clock tick.
+    // Limitation: strictly increasing per process; several server processes on one database rely on clock resolution.
+    private static string NextRecordTimestamp()
+    {
+        long previous, next;
+        do
+        {
+            previous = Interlocked.Read(ref lastRecordTicks);
+            next = Math.Max(DateTimeOffset.UtcNow.UtcTicks, previous + 1);
+        }
+        while (Interlocked.CompareExchange(ref lastRecordTicks, next, previous) != previous);
+
+        return new DateTimeOffset(next, TimeSpan.Zero).ToString("O", CultureInfo.InvariantCulture);
+    }
 
     private PersistenceEntity GetEntity(string entityName) => entities.TryGetValue(entityName, out var entity)
         ? entity

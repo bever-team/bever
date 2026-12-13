@@ -51,7 +51,7 @@ public static class BeverEndpointRouteBuilderExtensions
         switch (action.Action)
         {
             case BeverEntityAction.Create:
-                group.MapPost(route, async Task<IResult> (JsonObject values, BeverEntityRequestNormalizer normalizer, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+                group.MapPost(route, async Task<IResult> (JsonObject values, BeverRuntime runtime, BeverEntityRequestNormalizer normalizer, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
                 {
                     var normalized = normalizer.Normalize(action.Entity, values, BeverEntityRequestOperation.Create);
                     var validation = validator.Validate(action.Entity, normalized, BeverEntityRequestOperation.Create);
@@ -60,20 +60,20 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Results.BadRequest(new { errors = validation.Errors });
                     }
 
-                    // Owner rules and rules may read paths from the submitted references ('Claim/Employee').
+                    // References come first: owner rules and rules may read paths through them ('Claim/Employee'), and must
+                    // never read a record the caller may not pick. A missing, deleted, or unpickable target reads the same.
+                    var referenceErrors = await references.CheckAsync(action.Entity, normalized, null, cancellationToken);
+                    if (referenceErrors.Count > 0)
+                    {
+                        return Results.BadRequest(new { errors = referenceErrors });
+                    }
+
                     BeverEntityRequestNormalizer.ApplyInitialStates(action.Entity, normalized);
                     var evaluated = await paths.ResolvedCopyAsync(action.Entity, normalized, cancellationToken);
                     var authorizationDecision = await authorization.AuthorizeDetailedAsync(action, null, evaluated, null, cancellationToken);
                     if (!authorizationDecision.Allowed)
                     {
                         return Denied(authorizationDecision);
-                    }
-
-                    // References are checked before rules, so a rule never reads a record the caller may not pick.
-                    var referenceErrors = await references.CheckAsync(action.Entity, normalized, null, cancellationToken);
-                    if (referenceErrors.Count > 0)
-                    {
-                        return Results.BadRequest(new { errors = referenceErrors });
                     }
 
                     var ruleErrors = validator.ValidateRules(action.Entity, evaluated);
@@ -86,6 +86,11 @@ public static class BeverEndpointRouteBuilderExtensions
 
                     var record = await database.CreateAsync(action.Entity, normalized, cancellationToken);
                     var id = record["id"]?.GetValue<string>();
+                    if (!await MayReadAsync(runtime, authorization, paths, action.Entity, record, cancellationToken))
+                    {
+                        return Results.Created($"{NormalizePrefix(apiPrefix)}{route}/{id}", null);
+                    }
+
                     await references.DecorateAsync(action.Entity, [record], cancellationToken);
                     return Results.Created($"{NormalizePrefix(apiPrefix)}{route}/{id}", record);
                 }).RequireCookieAntiforgery();
@@ -134,7 +139,7 @@ public static class BeverEndpointRouteBuilderExtensions
                 break;
 
             case BeverEntityAction.Update:
-                group.MapPatch(itemRoute, async Task<IResult> (string id, JsonObject values, BeverEntityRequestNormalizer normalizer, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+                group.MapPatch(itemRoute, async Task<IResult> (string id, JsonObject values, BeverRuntime runtime, BeverEntityRequestNormalizer normalizer, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
                 {
                     var earlyAuthorization = !NeedsCurrentRecord(action)
                         ? await authorization.AuthorizeDetailedAsync(action, id, null, null, cancellationToken)
@@ -189,6 +194,11 @@ public static class BeverEndpointRouteBuilderExtensions
                     if (record is null)
                     {
                         return await ChangedOrMissingAsync(database, action.Entity, id, cancellationToken);
+                    }
+
+                    if (!await MayReadAsync(runtime, authorization, paths, action.Entity, record, cancellationToken))
+                    {
+                        return Results.NoContent();
                     }
 
                     await references.DecorateAsync(action.Entity, [record], cancellationToken);
@@ -291,7 +301,10 @@ public static class BeverEndpointRouteBuilderExtensions
             var ruleErrors = validator.ValidateRules(action.Entity, await paths.ResolvedCopyAsync(action.Entity, updated, cancellationToken));
             if (ruleErrors.Count > 0)
             {
-                return Results.BadRequest(new { errors = ruleErrors });
+                // Rule messages describe the record, so only a caller who may read it sees them.
+                return await MayReadAsync(runtime, authorization, paths, action.Entity, current, cancellationToken)
+                    ? Results.BadRequest(new { errors = ruleErrors })
+                    : Results.BadRequest(new { errors = new[] { new BeverEntityValidationError(string.Empty, $"The record does not allow {action.Model.Name} now.") } });
             }
 
             ApplyActorFields(values, await authorization.GetLiveIdentityAsync(cancellationToken), created: false, modified: true, deleted: false);
@@ -303,9 +316,7 @@ public static class BeverEndpointRouteBuilderExtensions
             }
 
             // A caller who may transition but not read the record learns nothing about it.
-            await paths.ResolveAsync(action.Entity, [record], cancellationToken);
-            var read = runtime.Actions.FirstOrDefault(candidate => candidate.Entity == action.Entity && candidate.Action == BeverEntityAction.Read);
-            if (read is null || !(await authorization.AuthorizeDetailedAsync(read, id, null, record, cancellationToken)).Allowed)
+            if (!await MayReadAsync(runtime, authorization, paths, action.Entity, record, cancellationToken))
             {
                 return Results.NoContent();
             }
@@ -320,6 +331,19 @@ public static class BeverEndpointRouteBuilderExtensions
         Results.Json(new { error = new { code = "InvalidTransition", message = $"{action.Model.Name} needs the record to be {string.Join(" or ", action.Model.Transition!.From)}." } }, statusCode: StatusCodes.Status409Conflict);
 
     private static string ModifiedOn(JsonObject record) => record["modifiedOn"]!.GetValue<string>();
+
+    // Whether the caller may Read this record, so a write's response never shows a record the caller could not open.
+    private static async Task<bool> MayReadAsync(BeverRuntime runtime, BeverAuthorizationEvaluator authorization, BeverPathResolver paths, BeverEntityContext entity, JsonObject record, CancellationToken cancellationToken)
+    {
+        var read = runtime.Actions.FirstOrDefault(candidate => candidate.Entity == entity && candidate.Action == BeverEntityAction.Read);
+        if (read is null)
+        {
+            return false;
+        }
+
+        var resolved = await paths.ResolvedCopyAsync(entity, record, cancellationToken).ConfigureAwait(false);
+        return (await authorization.AuthorizeDetailedAsync(read, resolved["id"]?.GetValue<string>(), null, resolved, cancellationToken).ConfigureAwait(false)).Allowed;
+    }
 
     // A guarded write found the record changed (409, after which the client reloads) or gone (404).
     private static async Task<IResult> ChangedOrMissingAsync(IBeverDatabaseProvider database, BeverEntityContext entity, string id, CancellationToken cancellationToken) =>
@@ -661,8 +685,16 @@ public static class BeverEndpointRouteBuilderExtensions
         }
     }
 
+    // No bytes at all (a chunked request may still have none), or the JSON object '{}'.
     private static async Task<bool> IsEmptyObjectBodyAsync(HttpRequest request, CancellationToken cancellationToken)
     {
+        using var buffer = new MemoryStream();
+        await request.Body.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
+        if (buffer.Length == 0)
+        {
+            return true;
+        }
+
         if (!request.HasJsonContentType())
         {
             return false;
@@ -670,7 +702,8 @@ public static class BeverEndpointRouteBuilderExtensions
 
         try
         {
-            using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken).ConfigureAwait(false);
+            buffer.Position = 0;
+            using var document = await JsonDocument.ParseAsync(buffer, cancellationToken: cancellationToken).ConfigureAwait(false);
             return document.RootElement.ValueKind == JsonValueKind.Object && !document.RootElement.EnumerateObject().Any();
         }
         catch (JsonException)

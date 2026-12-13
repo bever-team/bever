@@ -24,7 +24,7 @@ public sealed class InMemoryBeverDatabaseProvider : IBeverDatabaseProvider
         var records = GetEntityRecords(entity);
         var id = Guid.NewGuid().ToString("N");
         var record = Clone(values);
-        var now = DateTimeOffset.UtcNow.ToString("O");
+        var now = NextTimestamp();
         record["id"] = id;
         record["createdOn"] = now;
         record["modifiedOn"] = now;
@@ -59,7 +59,7 @@ public sealed class InMemoryBeverDatabaseProvider : IBeverDatabaseProvider
             }
 
             updated["id"] = id;
-            updated["modifiedOn"] = DateTimeOffset.UtcNow.ToString("O");
+            updated["modifiedOn"] = NextTimestamp();
             if (records.TryUpdate(id, updated, record))
             {
                 return Task.FromResult<JsonObject?>(Clone(updated));
@@ -117,6 +117,22 @@ public sealed class InMemoryBeverDatabaseProvider : IBeverDatabaseProvider
     private static bool IsDeleted(JsonObject value) => value["deletedOn"] is not null;
 
     internal static string NormalizeSearchText(string value) => BeverLookupAlgorithms.NormalizeSearchText(value);
+
+    private long lastTicks;
+
+    // Strictly later on every write, since guarded writes compare modifiedOn.
+    private string NextTimestamp()
+    {
+        long previous, next;
+        do
+        {
+            previous = Interlocked.Read(ref lastTicks);
+            next = Math.Max(DateTimeOffset.UtcNow.UtcTicks, previous + 1);
+        }
+        while (Interlocked.CompareExchange(ref lastTicks, next, previous) != previous);
+
+        return new DateTimeOffset(next, TimeSpan.Zero).ToString("O");
+    }
 }
 
 public sealed class BeverLookupInvalidCursorException : Exception

@@ -133,7 +133,34 @@ public sealed class BeverTransitionTests
 
         Assert.Equal(HttpStatusCode.BadRequest, (await ada.PostAsync($"/api/v1/claims/{id}/submit", chunked)).StatusCode);
         Assert.Equal("Draft", (await ada.GetFromJsonAsync<JsonObject>($"/api/v1/claims/{id}"))!["status"]!.GetValue<string>());
+
+        // A chunked request that carries no bytes is an empty body.
+        Assert.Equal(HttpStatusCode.OK, (await ada.PostAsync($"/api/v1/claims/{id}/submit", new StreamContent(new MemoryStream()))).StatusCode);
     }
+
+    [Theory]
+    [InlineData("Missing")]
+    [InlineData(null)]
+    public void TheRuntimeRefusesAStateWhoseInitialStateIsNotDeclared(string? initial)
+    {
+        var model = JsonSerializer.Deserialize<BeverModel>(JsonSerializer.Serialize(Model, Json), Json)!;
+        model.Entities[0].Fields.Single(field => field.Name == "Status").DefaultValue = initial is null ? null : new LiteralValueModel("Identifier", initial);
+
+        Assert.Throws<InvalidOperationException>(() => new BeverRuntime(model));
+    }
+
+    [Theory]
+    [InlineData("Read")]
+    [InlineData("crud")]
+    public void TheRuntimeRefusesTransitionsNamedLikeCrudVerbs(string name)
+    {
+        var model = JsonSerializer.Deserialize<BeverModel>(JsonSerializer.Serialize(Model, Json), Json)!;
+        model.Actions.Single(action => action.Name == "Submit").Name = name;
+
+        Assert.Throws<InvalidOperationException>(() => new BeverRuntime(model));
+    }
+
+    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     [Fact]
     public async Task RequestsCannotWriteTheStateField()

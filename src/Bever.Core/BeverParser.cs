@@ -169,6 +169,14 @@ public sealed class BeverParser
                         continue;
                     }
 
+                    // Members align; a shallower line would silently leave a When block, so it is an error, not a new member.
+                    if (indentation < actionMemberIndentation)
+                    {
+                        diagnostics.Report("BEV0009", DiagnosticSeverity.Error, $"Action members must line up with the first one: '{trimmed}' is indented less.", span);
+                        skipDeeperThan = indentation;
+                        continue;
+                    }
+
                     if (indentation > actionMemberIndentation)
                     {
                         diagnostics.Report("BEV0009", DiagnosticSeverity.Error, $"Unexpected nested action member: {trimmed}", span);

@@ -86,7 +86,7 @@ internal static class BeverModelValidator
                 Fail(modelPath, $"actions[{actionIndex}].name", "only Pick and Transition actions may carry a name, and it must be an identifier");
             }
 
-            if ((action.Verb == "Transition") != (action.Transition is not null) || (action.Verb == "Transition" && action.Name is null))
+            if ((action.Verb == "Transition") != (action.Transition is not null) || (action.Verb == "Transition" && (action.Name is null || ActionVerbs.Contains(action.Name, StringComparer.OrdinalIgnoreCase) || string.Equals(action.Name, "Crud", StringComparison.OrdinalIgnoreCase))))
             {
                 Fail(modelPath, $"actions[{actionIndex}].transition", "a Transition action needs a name and a transition, and only it may have one");
             }
@@ -133,7 +133,8 @@ internal static class BeverModelValidator
                 {
                     "Primitive" => SupportedPrimitiveTypes.Contains(field.Type.Name ?? string.Empty),
                     "Enum" => field.Type.Options is { Count: > 0 },
-                    "State" => field.Type.Options is { Count: > 0 } && !field.Type.Nullable && field.DefaultValue?.Value is not null,
+                    "State" => field.Type.Options is { Count: > 0 } options && !field.Type.Nullable && options.All(option => option.Value is null) &&
+                        field.DefaultValue is { Kind: "Identifier" } initial && options.Any(option => option.Name == initial.Value?.ToString()),
                     "Relationship" => true,
                     _ => false
                 };

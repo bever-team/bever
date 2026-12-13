@@ -50,7 +50,7 @@ internal sealed class BeverReferences(BeverRuntime runtime, BeverAuthorizationEv
     public async Task DecorateAsync(BeverEntityContext entity, IReadOnlyList<JsonObject> records, CancellationToken cancellationToken)
     {
         await AddLabelsAsync(entity, records, cancellationToken).ConfigureAwait(false);
-        var tables = new BeverPathResolver.Tables(paths);
+        var tables = paths.Snapshot(entity.Model, records);
         foreach (var record in records)
         {
             record.Remove(BeverPaths.ResolvedProperty);

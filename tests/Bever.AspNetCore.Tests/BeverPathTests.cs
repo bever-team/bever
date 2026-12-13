@@ -75,7 +75,9 @@ public sealed class BeverPathTests
         var visit = await CreateAsync(ada, "claims", new { title = "Antwerp visit", employee = adaId, department = sales });
 
         // Create: 'By Claim/Employee' reads the submitted claim; the rule reads the submitted category's limit.
-        Assert.Equal(HttpStatusCode.Forbidden, (await cem.PostAsJsonAsync("/api/v1/expenses", new { claim = trip, category = meals, merchant = "Cafe", amount = 12 })).StatusCode);
+        // References come first, so a claim the caller may not pick is unavailable, whoever owns it.
+        var foreign = await cem.PostAsJsonAsync("/api/v1/expenses", new { claim = trip, category = meals, merchant = "Cafe", amount = 12 });
+        Assert.Equal("""{"errors":[{"field":"claim","message":"The selected record is unavailable."}]}""", await foreign.Content.ReadAsStringAsync());
         var overLimit = await ada.PostAsJsonAsync("/api/v1/expenses", new { claim = trip, category = meals, merchant = "Steakhouse", amount = 140 });
         Assert.Equal(HttpStatusCode.BadRequest, overLimit.StatusCode);
         Assert.Contains("\"field\":\"amount\",\"message\":\"Amount is over the category limit\"", await overLimit.Content.ReadAsStringAsync(), StringComparison.Ordinal);
@@ -125,7 +127,8 @@ public sealed class BeverPathTests
     {
         var created = await client.PostAsJsonAsync($"/api/v1/{route}", values);
         Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
-        return (await created.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<string>();
+        // The body is empty when the creator may not read the record, so the ID comes from the Location header.
+        return created.Headers.Location!.OriginalString.Split('/')[^1];
     }
 
     private static EntityModel Entity(string name, List<FieldModel> fields) => new() { Name = name, Fields = fields };

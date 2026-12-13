@@ -84,6 +84,23 @@ public sealed class WhenCompilerTests
     }
 
     [Fact]
+    public void MembersIndentedLessThanTheFirstAreRejectedNotReparsed()
+    {
+        var result = Compile(Claim + "Action Read Claim\n        By Finance\n    When Status = Submitted\n            By Finance\n        By Anyone");
+
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, item => item.Code == "BEV0009" && item.Message.Contains("must line up with the first one", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void EnumOptionsMayStillUseConditionWords()
+    {
+        var result = Compile("Entity Flag\n    Field Name Text(10)\n    Field Answer Enum(True, False) = True\n    Rule Answer = True \"Must be true\"");
+
+        Assert.True(result.Success, Diagnostics(result));
+    }
+
+    [Fact]
     public void ByLinesAfterAWhenBlockBelongToTheAction()
     {
         var result = Compile(Claim + "Action Update Claim\n    When Status = Draft\n        By Employee\n    By Finance");
