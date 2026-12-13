@@ -152,7 +152,7 @@ public static class BeverEndpointRouteBuilderExtensions
                 {
                     var earlyAuthorization = !NeedsCurrentRecord(action)
                         ? await authorization.AuthorizeDetailedAsync(action, id, null, null, cancellationToken)
-                        : BeverAuthorizationDecision.Allow;
+                        : await authorization.CouldAllowAsync(action, id, cancellationToken);
                     if (!earlyAuthorization.Allowed)
                     {
                         return Denied(earlyAuthorization);
@@ -164,17 +164,18 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Results.NotFound();
                     }
 
+                    // The stored record decides first, so a caller its conditions exclude learns nothing from validation.
+                    var authorizationDecision = await authorization.AuthorizeDetailedAsync(action, id, null, current, cancellationToken);
+                    if (!authorizationDecision.Allowed)
+                    {
+                        return Denied(authorizationDecision);
+                    }
+
                     var normalized = normalizer.Normalize(action.Entity, values, BeverEntityRequestOperation.Patch);
                     var validation = validator.Validate(action.Entity, normalized, BeverEntityRequestOperation.Patch);
                     if (!validation.IsValid)
                     {
                         return Results.BadRequest(new { errors = validation.Errors });
-                    }
-
-                    var authorizationDecision = await authorization.AuthorizeDetailedAsync(action, id, null, current, cancellationToken);
-                    if (!authorizationDecision.Allowed)
-                    {
-                        return Denied(authorizationDecision);
                     }
 
                     // Rules see the record as it will be after the update, after authorization so they reveal nothing of records the caller may not change.
@@ -188,6 +189,12 @@ public static class BeverEndpointRouteBuilderExtensions
                     // checked like new ones, and rule messages (which describe the record) become one generic error.
                     var readable = await MayReadAsync(runtime, authorization, paths, action.Entity, current, cancellationToken);
                     var referenceErrors = await references.CheckAsync(action.Entity, normalized, readable ? current : null, cancellationToken);
+                    if (referenceErrors.Count == 0)
+                    {
+                        // Rules may read through references the request leaves alone ('Category/LimitPerItem'); those must be pickable too.
+                        referenceErrors = await references.CheckAsync(action.Entity, updated, null, cancellationToken, RuleHops(action.Entity));
+                    }
+
                     if (referenceErrors.Count > 0)
                     {
                         return Results.BadRequest(new { errors = referenceErrors });
@@ -226,7 +233,7 @@ public static class BeverEndpointRouteBuilderExtensions
                 {
                     var earlyAuthorization = !NeedsCurrentRecord(action)
                         ? await authorization.AuthorizeDetailedAsync(action, id, null, null, cancellationToken)
-                        : BeverAuthorizationDecision.Allow;
+                        : await authorization.CouldAllowAsync(action, id, cancellationToken);
                     if (!earlyAuthorization.Allowed)
                     {
                         return Denied(earlyAuthorization);
@@ -285,7 +292,7 @@ public static class BeverEndpointRouteBuilderExtensions
 
             var earlyAuthorization = !NeedsCurrentRecord(action)
                 ? await authorization.AuthorizeDetailedAsync(action, id, null, null, cancellationToken)
-                : BeverAuthorizationDecision.Allow;
+                : await authorization.CouldAllowAsync(action, id, cancellationToken);
             if (!earlyAuthorization.Allowed)
             {
                 return Denied(earlyAuthorization);
@@ -312,6 +319,12 @@ public static class BeverEndpointRouteBuilderExtensions
             var values = new JsonObject { [stateName] = transition.To };
             var updated = current.DeepClone().AsObject();
             updated[stateName] = transition.To;
+            var hopErrors = await references.CheckAsync(action.Entity, updated, null, cancellationToken, RuleHops(action.Entity));
+            if (hopErrors.Count > 0)
+            {
+                return Results.BadRequest(new { errors = hopErrors });
+            }
+
             var ruleErrors = validator.ValidateRules(action.Entity, await paths.ResolvedCopyAsync(action.Entity, updated, cancellationToken));
             if (ruleErrors.Count > 0)
             {
@@ -345,6 +358,10 @@ public static class BeverEndpointRouteBuilderExtensions
         Results.Json(new { error = new { code = "InvalidTransition", message = $"{action.Model.Name} needs the record to be {string.Join(" or ", action.Model.Transition!.From)}." } }, statusCode: StatusCodes.Status409Conflict);
 
     private static string ModifiedOn(JsonObject record) => record["modifiedOn"]!.GetValue<string>();
+
+    // The relationships entity rules read through ('Category' in 'Category/LimitPerItem').
+    private static IReadOnlyCollection<string> RuleHops(BeverEntityContext entity) =>
+        entity.Model.Rules.SelectMany(rule => BeverPaths.Of(rule.Condition!)).Where(path => path.Count > 1).Select(path => path[0]).ToHashSet(StringComparer.Ordinal);
 
     // Whether the caller may Read this record, so a write's response never shows a record the caller could not open.
     private static async Task<bool> MayReadAsync(BeverRuntime runtime, BeverAuthorizationEvaluator authorization, BeverPathResolver paths, BeverEntityContext entity, JsonObject record, CancellationToken cancellationToken)

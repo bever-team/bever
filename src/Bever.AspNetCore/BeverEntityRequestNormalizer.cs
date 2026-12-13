@@ -22,8 +22,7 @@ internal sealed class BeverEntityRequestNormalizer
             normalized[name] = field?.Type is { Kind: "Primitive", Name: { } typeName } && property.Value is JsonValue value &&
                 value.TryGetValue<string>(out var text) && BeverValueFormats.IsValid(typeName, text)
                 ? JsonValue.Create(BeverValueFormats.Normalize(typeName, text))
-                : field?.Type is { Kind: "Enum" } enumType && property.Value is JsonValue number && number.TryGetValue<int>(out var integer) &&
-                    enumType.Options.FirstOrDefault(option => option.Value is not null && Convert.ToInt32(option.Value is JsonElement element ? element.GetInt32() : option.Value, System.Globalization.CultureInfo.InvariantCulture) == integer) is { } option
+                : field?.Type is { Kind: "Enum" } enumType && property.Value is JsonValue enumValue && BeverEntityValidator.EnumOption(enumType, enumValue) is { } option
                     ? JsonValue.Create(option.Name)
                     : property.Value?.DeepClone();
         }

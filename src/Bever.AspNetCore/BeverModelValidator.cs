@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 using Bever.Model;
 
 namespace Bever.AspNetCore;
@@ -261,16 +262,24 @@ internal static class BeverModelValidator
             "Null" => true,
             "Today" => category == "Date",
             "Now" => category == "DateTime",
-            "Literal" => category switch
-            {
-                "Number" => operand.Literal!.Kind is "Integer" or "Decimal",
-                "Boolean" => operand.Literal!.Kind == "Boolean",
-                "Option" => operand.Literal!.Kind == "Identifier" && compared.Type!.Options.Any(option => option.Name == operand.Literal.Value?.ToString()),
-                "Relationship" => false,
-                _ => operand.Literal!.Kind == "Text"
-            },
+            "Literal" => LiteralFits(operand.Literal!, category, compared.Type!),
             _ => false
         });
+    }
+
+    // A literal's kind and its JSON value both match the compared field, as the compiler writes them.
+    private static bool LiteralFits(LiteralValueModel literal, string category, FieldTypeModel type)
+    {
+        var value = literal.Value is JsonElement element ? element : JsonSerializer.SerializeToElement(literal.Value);
+        return category switch
+        {
+            "Number" => literal.Kind == "Integer" ? value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _)
+                : literal.Kind == "Decimal" && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out _),
+            "Boolean" => literal.Kind == "Boolean" && value.ValueKind is JsonValueKind.True or JsonValueKind.False,
+            "Option" => literal.Kind == "Identifier" && value.ValueKind == JsonValueKind.String && type.Options.Any(option => option.Name == value.GetString()),
+            "Relationship" => false,
+            _ => literal.Kind == "Text" && value.ValueKind == JsonValueKind.String && BeverValueFormats.IsValid(type.Name!, value.GetString()!)
+        };
     }
 
     private static string Category(FieldTypeModel type) => (type.Kind, type.Name) switch

@@ -270,16 +270,16 @@ internal sealed class BeverEntityValidator(BeverRuntime runtime)
 
     private static void ValidateEnum(string fieldName, FieldTypeModel type, JsonNode value, List<BeverEntityValidationError> errors)
     {
-        foreach (var option in type.Options)
+        if (EnumOption(type, value) is null)
         {
-            if (IsJsonValueEqual(value, option.Name) || (option.Value is not null && IsJsonValueEqual(value, option.Value)))
-            {
-                return;
-            }
+            errors.Add(new BeverEntityValidationError(fieldName, "Expected one of the defined enum values."));
         }
-
-        errors.Add(new BeverEntityValidationError(fieldName, "Expected one of the defined enum values."));
     }
+
+    // The option a request value means: its name, or its integer in any JSON spelling (2, 2.0). Validation and
+    // normalization share this, so every accepted value is stored and evaluated as the option's name.
+    internal static EnumOptionModel? EnumOption(FieldTypeModel type, JsonNode value) =>
+        type.Options.FirstOrDefault(option => IsJsonValueEqual(value, option.Name) || (option.Value is not null && IsJsonValueEqual(value, option.Value)));
 
     private static bool IsNullable(FieldTypeModel? type) => type?.Nullable == true;
 

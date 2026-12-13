@@ -79,6 +79,42 @@ internal sealed class BeverAuthorizationEvaluator(IHttpContextAccessor httpConte
         return BeverAuthorizationDecision.Forbid;
     }
 
+    // Before the record is read: whether any rule could allow this caller on some record. A condition or an owner path
+    // might hold, but a subject the caller does not match never can, so such a caller is refused without loading it.
+    public async Task<BeverAuthorizationDecision> CouldAllowAsync(BeverActionContext action, string? recordId, CancellationToken cancellationToken)
+    {
+        var identity = await GetLiveIdentityAsync(cancellationToken).ConfigureAwait(false);
+        if (identity is null && httpContextAccessor.HttpContext?.User.Identity?.IsAuthenticated == true)
+        {
+            return BeverAuthorizationDecision.UnauthenticatedRequest;
+        }
+
+        var roles = identity is not null && action.Model.Authorizations.Any(rule => rule.Kind == "Role")
+            ? await identities.ListRolesAsync(identity.Id, cancellationToken).ConfigureAwait(false)
+            : [];
+        if (action.Model.Authorizations.Any(rule => rule.Kind switch
+            {
+                "Anyone" => true,
+                "Authenticated" or "Path" => identity is not null,
+                "Role" => identity is not null && HasRole(roles, rule.Role),
+                _ => false
+            }))
+        {
+            return BeverAuthorizationDecision.Allow;
+        }
+
+        if (identity is null)
+        {
+            return action.Model.Authorizations.Any(rule => rule.Kind != "Anyone") ? BeverAuthorizationDecision.UnauthenticatedRequest : BeverAuthorizationDecision.Forbid;
+        }
+
+        var canUseDirectGrant = action.Action != BeverEntityAction.Transition;
+        return await identities.IsAdministratorAsync(identity.Id, cancellationToken).ConfigureAwait(false) ||
+            (canUseDirectGrant && await identities.HasDirectGrantAsync(identity.Id, action.Entity, action.Action, recordId, cancellationToken).ConfigureAwait(false))
+            ? BeverAuthorizationDecision.Allow
+            : BeverAuthorizationDecision.Forbid;
+    }
+
     // One rule against one record. A 'When' condition reads the record as stored; unknown (an empty value) denies,
     // unlike entity rules. A path ('Claim/Employee') reads the record's resolved value.
     private bool RuleAllows(AuthorizationModel rule, BeverActionContext action, BeverIdentitySummary? identity, IReadOnlyList<string> roles, JsonObject? record)

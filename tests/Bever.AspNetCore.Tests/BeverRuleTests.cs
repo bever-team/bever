@@ -71,6 +71,8 @@ public sealed class BeverRuleTests
         Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
         Assert.Equal("Approved", (await reset.Content.ReadFromJsonAsync<JsonObject>())!["status"]!.GetValue<string>());
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync(route, new JsonObject { ["status"] = 3 })).StatusCode);
+        var spelled = await client.PatchAsync(route, new StringContent("""{ "status": 2.0 }""", System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal("Approved", (await spelled.Content.ReadFromJsonAsync<JsonObject>())!["status"]!.GetValue<string>());
     }
 
     private static JsonObject Valid() => new()

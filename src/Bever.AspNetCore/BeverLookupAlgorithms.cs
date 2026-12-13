@@ -219,7 +219,8 @@ internal static class BeverLookupAlgorithms
 
     private static bool IsDeleted(JsonObject value) => value["deletedOn"] is not null;
 
-    private static string JsonPropertyName(string fieldName) => char.ToLowerInvariant(fieldName[0]) + fieldName[1..];
+    // The server's camel-case policy, so 'QAStatus' is read as 'qaStatus' like everywhere else.
+    private static string JsonPropertyName(string fieldName) => JsonNamingPolicy.CamelCase.ConvertName(fieldName);
 
     private sealed record LookupCandidate(string Id, string Label, JsonObject Record)
     {

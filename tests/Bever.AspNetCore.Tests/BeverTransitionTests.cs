@@ -122,6 +122,20 @@ public sealed class BeverTransitionTests
     }
 
     [Fact]
+    public async Task ACallerNoRuleCouldAllowIsRefusedBeforeTheRecordIsRead()
+    {
+        var (app, _) = await StartAsync();
+        await using var _app = app;
+        var (ada, adaId) = await RegisterAsync(app, "ada@example.com");
+        var (bob, _) = await RegisterAsync(app, "bob@example.com");
+        var id = (await CreateAsync(ada, "Hotel", adaId))["id"]!.GetValue<string>();
+
+        // Bob holds no Clerk role, so Escalate refuses him the same way for a real and a made-up record.
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(bob, $"/api/v1/claims/{id}/escalate")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(bob, "/api/v1/claims/missing/escalate")).StatusCode);
+    }
+
+    [Fact]
     public async Task AChunkedBodyWithFieldsIsRefused()
     {
         var (app, _) = await StartAsync();
@@ -178,7 +192,10 @@ public sealed class BeverTransitionTests
         var status = keywordState.Entities[0].Fields.Single(field => field.Name == "Status").Type!;
         status.Options[^1] = new EnumOptionModel("Null", null);
 
-        foreach (var model in new[] { typedState, nullOrder, badOrder, named, textOrder, keywordState })
+        var badLiteral = Copy();
+        badLiteral.Entities[0].Rules[0].Condition!.Operands[0] = new ExpressionModel("Compare", "=", [Field("Status"), new ExpressionModel("Literal", literal: new LiteralValueModel("Identifier", 7))]);
+
+        foreach (var model in new[] { typedState, nullOrder, badOrder, named, textOrder, keywordState, badLiteral })
         {
             Assert.Throws<InvalidOperationException>(() => new BeverRuntime(model));
         }
