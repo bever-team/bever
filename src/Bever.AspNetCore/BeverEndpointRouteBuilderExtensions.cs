@@ -78,8 +78,13 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Denied(authorizationDecision);
                     }
 
-                    // The remaining references, before rules so a rule never reads a record the caller may not pick.
+                    // The remaining references and every step rules take beyond them, before rules, so a rule never reads a
+                    // record the caller may not pick.
                     referenceErrors = await references.CheckAsync(action.Entity, normalized, null, cancellationToken, action.Entity.Model.Fields.Select(field => field.Name).Where(name => !followed.Contains(name)).ToList());
+                    if (referenceErrors.Count == 0)
+                    {
+                        referenceErrors = await references.CheckRulePathsAsync(action.Entity, normalized, cancellationToken);
+                    }
                     if (referenceErrors.Count > 0)
                     {
                         return Results.BadRequest(new { errors = referenceErrors });
@@ -191,8 +196,8 @@ public static class BeverEndpointRouteBuilderExtensions
                     var referenceErrors = await references.CheckAsync(action.Entity, normalized, readable ? current : null, cancellationToken);
                     if (referenceErrors.Count == 0)
                     {
-                        // Rules may read through references the request leaves alone ('Category/LimitPerItem'); those must be pickable too.
-                        referenceErrors = await references.CheckAsync(action.Entity, updated, null, cancellationToken, RuleHops(action.Entity));
+                        // Rules may read through references the request leaves alone ('Category/LimitPerItem'); every step must be pickable.
+                        referenceErrors = await references.CheckRulePathsAsync(action.Entity, updated, cancellationToken);
                     }
 
                     if (referenceErrors.Count > 0)
@@ -319,7 +324,7 @@ public static class BeverEndpointRouteBuilderExtensions
             var values = new JsonObject { [stateName] = transition.To };
             var updated = current.DeepClone().AsObject();
             updated[stateName] = transition.To;
-            var hopErrors = await references.CheckAsync(action.Entity, updated, null, cancellationToken, RuleHops(action.Entity));
+            var hopErrors = await references.CheckRulePathsAsync(action.Entity, updated, cancellationToken);
             if (hopErrors.Count > 0)
             {
                 return Results.BadRequest(new { errors = hopErrors });
@@ -359,9 +364,6 @@ public static class BeverEndpointRouteBuilderExtensions
 
     private static string ModifiedOn(JsonObject record) => record["modifiedOn"]!.GetValue<string>();
 
-    // The relationships entity rules read through ('Category' in 'Category/LimitPerItem').
-    private static IReadOnlyCollection<string> RuleHops(BeverEntityContext entity) =>
-        entity.Model.Rules.SelectMany(rule => BeverPaths.Of(rule.Condition!)).Where(path => path.Count > 1).Select(path => path[0]).ToHashSet(StringComparer.Ordinal);
 
     // Whether the caller may Read this record, so a write's response never shows a record the caller could not open.
     private static async Task<bool> MayReadAsync(BeverRuntime runtime, BeverAuthorizationEvaluator authorization, BeverPathResolver paths, BeverEntityContext entity, JsonObject record, CancellationToken cancellationToken)
@@ -810,6 +812,11 @@ public static class BeverEndpointRouteBuilderExtensions
             return Results.BadRequest(new { errors = new[] { error.Length == 0 ? "invalid identity lookup" : error } });
         }
 
+        if (id is not null && await authorization.CouldAllowAsync(action, id, cancellationToken).ConfigureAwait(false) is { Allowed: false } early)
+        {
+            return Denied(early);
+        }
+
         var current = id is not null && database is not null ? await LoadAsync(database, paths!, action.Entity, id, cancellationToken).ConfigureAwait(false) : null;
         if (id is not null && current is null)
         {
@@ -844,6 +851,11 @@ public static class BeverEndpointRouteBuilderExtensions
         if (!hydration.Success)
         {
             return Results.BadRequest(new { errors = new[] { "invalid hydrate body" } });
+        }
+
+        if (id is not null && await authorization.CouldAllowAsync(action, id, cancellationToken).ConfigureAwait(false) is { Allowed: false } early)
+        {
+            return Denied(early);
         }
 
         var current = id is not null && database is not null ? await LoadAsync(database, paths!, action.Entity, id, cancellationToken).ConfigureAwait(false) : null;

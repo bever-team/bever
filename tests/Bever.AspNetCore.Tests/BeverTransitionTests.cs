@@ -195,7 +195,12 @@ public sealed class BeverTransitionTests
         var badLiteral = Copy();
         badLiteral.Entities[0].Rules[0].Condition!.Operands[0] = new ExpressionModel("Compare", "=", [Field("Status"), new ExpressionModel("Literal", literal: new LiteralValueModel("Identifier", 7))]);
 
-        foreach (var model in new[] { typedState, nullOrder, badOrder, named, textOrder, keywordState, badLiteral })
+        var ownersCompared = Copy();
+        ownersCompared.Entities[0].Rules[0].Condition!.Operands[0] = new ExpressionModel("Compare", "=", [Field("Employee"), Field("Employee")]);
+        var misCased = Copy();
+        misCased.Actions.Single(action => action.Name == "Submit").Transition!.Field = new ReferencePathModel(["status"]);
+
+        foreach (var model in new[] { typedState, nullOrder, badOrder, named, textOrder, keywordState, badLiteral, ownersCompared, misCased })
         {
             Assert.Throws<InvalidOperationException>(() => new BeverRuntime(model));
         }

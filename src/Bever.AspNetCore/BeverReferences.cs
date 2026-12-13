@@ -223,6 +223,48 @@ internal sealed class BeverReferences(BeverRuntime runtime, BeverAuthorizationEv
         return labels;
     }
 
+    // Every relationship an entity rule passes through ('Claim/Department/Limit') must lead to a record the caller may
+    // pick, or the rule's outcome could reveal a value the caller cannot see. Reported on the field the path starts with,
+    // with the same message as any unavailable reference. An empty step stops the walk: the rule reads nothing there.
+    public async Task<IReadOnlyList<BeverEntityValidationError>> CheckRulePathsAsync(BeverEntityContext entity, JsonObject record, CancellationToken cancellationToken)
+    {
+        var errors = new List<BeverEntityValidationError>();
+        var tables = new BeverPathResolver.Tables(paths);
+        foreach (var path in entity.Model.Rules.SelectMany(rule => BeverPaths.Of(rule.Condition!)).Where(path => path.Count > 1).DistinctBy(BeverPaths.Text))
+        {
+            var name = JsonNamingPolicy.CamelCase.ConvertName(path[0]);
+            if (errors.Any(error => error.Field == name))
+            {
+                continue;
+            }
+
+            var current = (Entity: entity.Model, Record: record);
+            for (var index = 0; index < path.Count - 1; index++)
+            {
+                var field = current.Entity.Fields.First(candidate => candidate.Name == path[index]);
+                if (StringValue(current.Record[JsonNamingPolicy.CamelCase.ConvertName(path[index])]) is not { } id)
+                {
+                    break;
+                }
+
+                if (!await IsPickableAsync(field.Type!, id, cancellationToken).ConfigureAwait(false))
+                {
+                    errors.Add(new BeverEntityValidationError(name, "The selected record is unavailable."));
+                    break;
+                }
+
+                if (await paths.FollowAsync(current.Entity, current.Record, [path[index]], tables, cancellationToken).ConfigureAwait(false) is not { } next)
+                {
+                    break;
+                }
+
+                current = next;
+            }
+        }
+
+        return errors;
+    }
+
     private async Task<bool> IsPickableAsync(FieldTypeModel type, string id, CancellationToken cancellationToken)
     {
         if (type.TargetKind == "SystemIdentity")

@@ -257,8 +257,10 @@ internal static class BeverModelValidator
 
         return expression.Operands.All(operand => operand.Kind switch
         {
-            "Field" => BeverPaths.Field(model, entity, operand.Path!.Segments) is { Type: { } type } && Category(type) == category && category != "Relationship" ||
-                ReferenceEquals(BeverPaths.Field(model, entity, operand.Path!.Segments), compared),
+            // Two fields compare only within one category, never as relationships, and enums or states only with the same options.
+            "Field" => ReferenceEquals(operand, expression.Operands.First(candidate => candidate.Kind == "Field")) ||
+                (BeverPaths.Field(model, entity, operand.Path!.Segments) is { Type: { } type } && Category(type) == category && category != "Relationship" &&
+                    (category != "Option" || type.Options.Select(option => option.Name).SequenceEqual(compared.Type!.Options.Select(option => option.Name)))),
             "Null" => true,
             "Today" => category == "Date",
             "Now" => category == "DateTime",
@@ -500,7 +502,7 @@ internal static class BeverModelValidator
 
             var path = $"actions[{actionIndex}].transition";
             var fields = fieldsByEntity[model.Actions[actionIndex].Entity];
-            var states = transition.Field is { Segments: [var name] } && fields.TryGetValue(name, out var field) && field.Type?.Kind == "State"
+            var states = transition.Field is { Segments: [var name] } && fields.TryGetValue(name, out var field) && field.Name == name && field.Type?.Kind == "State"
                 ? field.Type.Options.Select(option => option.Name).ToHashSet(StringComparer.Ordinal)
                 : null;
             if (states is null || transition.From is not { Count: > 0 } from || from.Distinct().Count() != from.Count ||
