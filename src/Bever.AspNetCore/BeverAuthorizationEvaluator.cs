@@ -1,10 +1,11 @@
 using System.Security.Claims;
 using System.Text.Json.Nodes;
+using Bever.Model;
 using Microsoft.AspNetCore.Http;
 
 namespace Bever.AspNetCore;
 
-internal sealed class BeverAuthorizationEvaluator(IHttpContextAccessor httpContextAccessor, IBeverIdentityStore identities)
+internal sealed class BeverAuthorizationEvaluator(IHttpContextAccessor httpContextAccessor, IBeverIdentityStore identities, BeverRuntime runtime)
 {
     public const string IdentityClaim = "bever_identity_id";
     public const string SessionValidationClaim = "bever_session_validation";
@@ -42,6 +43,7 @@ internal sealed class BeverAuthorizationEvaluator(IHttpContextAccessor httpConte
     public async Task<bool> AuthorizeAsync(BeverActionContext action, string? recordId, JsonObject? normalizedCreateValues, JsonObject? currentRecord, CancellationToken cancellationToken) =>
         (await AuthorizeDetailedAsync(action, recordId, normalizedCreateValues, currentRecord, cancellationToken).ConfigureAwait(false)).Allowed;
 
+    // 'normalizedCreateValues' and 'currentRecord' must carry their resolved paths (BeverPathResolver) when rules use paths.
     public async Task<BeverAuthorizationDecision> AuthorizeDetailedAsync(BeverActionContext action, string? recordId, JsonObject? normalizedCreateValues, JsonObject? currentRecord, CancellationToken cancellationToken)
     {
         var identity = await GetLiveIdentityAsync(cancellationToken).ConfigureAwait(false);
@@ -50,50 +52,20 @@ internal sealed class BeverAuthorizationEvaluator(IHttpContextAccessor httpConte
             return BeverAuthorizationDecision.UnauthenticatedRequest;
         }
 
-        var requiredLiveIdentity = false;
-        IReadOnlyList<string>? roles = null;
-
-        foreach (var rule in action.Model.Authorizations)
+        var roles = identity is not null && action.Model.Authorizations.Any(rule => rule.Kind == "Role")
+            ? await identities.ListRolesAsync(identity.Id, cancellationToken).ConfigureAwait(false)
+            : [];
+        var record = action.Action == BeverEntityAction.Create ? normalizedCreateValues : currentRecord;
+        if (action.Model.Authorizations.Any(rule => RuleAllows(rule, action, identity, roles, record)))
         {
-            if (rule.Kind == "Anyone")
-            {
-                return BeverAuthorizationDecision.Allow;
-            }
-
-            if (rule.Kind == "Authenticated" && identity is not null)
-            {
-                return BeverAuthorizationDecision.Allow;
-            }
-
-            if (rule.Kind == "Role" && identity is not null && HasRole(roles ??= await identities.ListRolesAsync(identity.Id, cancellationToken).ConfigureAwait(false), rule.Role))
-            {
-                return BeverAuthorizationDecision.Allow;
-            }
-
-            requiredLiveIdentity |= rule.Kind is "Authenticated" or "Role";
-
-            if (rule.Kind == "Path" && identity is not null && rule.Path is not null)
-            {
-                var field = action.Entity.Model.Fields.First(candidate => string.Equals(candidate.Name, rule.Path.Segments[0], StringComparison.OrdinalIgnoreCase));
-                var name = BeverEntityRequestNormalizer.GetRequestFieldName(field);
-                var source = action.Action == BeverEntityAction.Create ? normalizedCreateValues : currentRecord;
-                if (source?[name]?.GetValue<string>() == identity.Id)
-                {
-                    return BeverAuthorizationDecision.Allow;
-                }
-            }
-
-            requiredLiveIdentity |= rule.Kind == "Path";
+            return BeverAuthorizationDecision.Allow;
         }
 
         if (identity is null)
         {
-            if (requiredLiveIdentity)
-            {
-                return BeverAuthorizationDecision.UnauthenticatedRequest;
-            }
-
-            return BeverAuthorizationDecision.Forbid;
+            return action.Model.Authorizations.Any(rule => rule.Kind != "Anyone")
+                ? BeverAuthorizationDecision.UnauthenticatedRequest
+                : BeverAuthorizationDecision.Forbid;
         }
 
         // Limitation: grants name CRUD actions only; transitions are allowed by their By rules and Administrators.
@@ -105,6 +77,49 @@ internal sealed class BeverAuthorizationEvaluator(IHttpContextAccessor httpConte
         }
 
         return BeverAuthorizationDecision.Forbid;
+    }
+
+    // One rule against one record. A 'When' condition reads the record as stored; unknown (an empty value) denies,
+    // unlike entity rules. A path ('Claim/Employee') reads the record's resolved value.
+    private bool RuleAllows(AuthorizationModel rule, BeverActionContext action, BeverIdentitySummary? identity, IReadOnlyList<string> roles, JsonObject? record)
+    {
+        if (rule.Condition is not null && (record is null || BeverEntityValidator.Evaluate(rule.Condition, runtime.Model, action.Entity.Model, record) != true))
+        {
+            return false;
+        }
+
+        return rule.Kind switch
+        {
+            "Anyone" => true,
+            "Authenticated" => identity is not null,
+            "Role" => identity is not null && HasRole(roles, rule.Role),
+            "Path" => identity is not null && record is not null && BeverPaths.Read(record, rule.Path!.Segments) is JsonValue value &&
+                value.TryGetValue<string>(out var owner) && owner == identity.Id,
+            _ => false
+        };
+    }
+
+    // For responses: which of these record actions the caller may perform on a record. Everything the decision
+    // needs about the caller is loaded once, so a list costs no lookups per row. Records must carry resolved paths.
+    public async Task<Func<BeverActionContext, JsonObject, bool>> RecordActionCheckerAsync(BeverEntityContext entity, IReadOnlyList<BeverActionContext> actions, CancellationToken cancellationToken)
+    {
+        var identity = await GetLiveIdentityAsync(cancellationToken).ConfigureAwait(false);
+        var roles = identity is null ? [] : await identities.ListRolesAsync(identity.Id, cancellationToken).ConfigureAwait(false);
+        var administrator = identity is not null && await identities.IsAdministratorAsync(identity.Id, cancellationToken).ConfigureAwait(false);
+        var grants = new Dictionary<BeverActionContext, (bool All, HashSet<string> Ids)>();
+        if (identity is not null && !administrator)
+        {
+            foreach (var action in actions.Where(action => action.Action != BeverEntityAction.Transition))
+            {
+                grants[action] = (
+                    await identities.HasDirectGrantAsync(identity.Id, entity, action.Action, null, cancellationToken).ConfigureAwait(false),
+                    (await identities.ListGrantedRecordIdsAsync(identity.Id, entity, action.Action, cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal));
+            }
+        }
+
+        return (action, record) => administrator ||
+            action.Model.Authorizations.Any(rule => RuleAllows(rule, action, identity, roles, record)) ||
+            (grants.TryGetValue(action, out var grant) && (grant.All || (record["id"] is JsonValue id && id.TryGetValue<string>(out var recordId) && grant.Ids.Contains(recordId))));
     }
 
     // Which rows the caller may see through any of these Read/Pick actions. Path rules and record grants
@@ -123,6 +138,7 @@ internal sealed class BeverAuthorizationEvaluator(IHttpContextAccessor httpConte
         }
 
         var ownerFields = new List<string>();
+        var conditions = new List<BeverScopeCondition>();
         var recordIds = new List<string>();
         var requiredLiveIdentity = false;
         var administrator = identity is not null && await identities.IsAdministratorAsync(identity.Id, cancellationToken).ConfigureAwait(false);
@@ -131,16 +147,24 @@ internal sealed class BeverAuthorizationEvaluator(IHttpContextAccessor httpConte
         {
             foreach (var rule in action.Model.Authorizations)
             {
-                if (rule.Kind == "Anyone" || (rule.Kind == "Authenticated" && identity is not null) ||
-                    (rule.Kind == "Role" && identity is not null && HasRole(roles ??= await identities.ListRolesAsync(identity.Id, cancellationToken).ConfigureAwait(false), rule.Role)))
+                var subjectMatches = rule.Kind == "Anyone" || (rule.Kind == "Authenticated" && identity is not null) ||
+                    (rule.Kind == "Role" && identity is not null && HasRole(roles ??= await identities.ListRolesAsync(identity.Id, cancellationToken).ConfigureAwait(false), rule.Role));
+                if (subjectMatches && rule.Condition is null)
                 {
                     return (BeverAuthorizationDecision.Allow, null);
                 }
 
-                requiredLiveIdentity |= rule.Kind is "Authenticated" or "Path" or "Role";
-                if (rule is { Kind: "Path", Path.Segments.Count: 1 })
+                // A conditional rule shows only the rows its condition holds for (and, for an owner rule, the caller's rows).
+                var owner = rule.Kind == "Path" ? BeverPaths.Text(rule.Path!.Segments) : null;
+                if (subjectMatches || (owner is not null && identity is not null && rule.Condition is not null))
                 {
-                    ownerFields.Add(rule.Path.Segments[0]);
+                    conditions.Add(new BeverScopeCondition(runtime.Model, action.Entity.Model, rule.Condition!, owner));
+                }
+
+                requiredLiveIdentity |= rule.Kind is "Authenticated" or "Path" or "Role";
+                if (owner is not null && rule.Condition is null)
+                {
+                    ownerFields.Add(owner);
                 }
             }
 
@@ -157,14 +181,14 @@ internal sealed class BeverAuthorizationEvaluator(IHttpContextAccessor httpConte
             recordIds.AddRange(await identities.ListGrantedRecordIdsAsync(identity.Id, action.Entity, action.Action, cancellationToken).ConfigureAwait(false));
         }
 
-        if (identity is null)
+        if (identity is null && conditions.Count == 0)
         {
             return (requiredLiveIdentity ? BeverAuthorizationDecision.UnauthenticatedRequest : BeverAuthorizationDecision.Forbid, null);
         }
 
-        return ownerFields.Count == 0 && recordIds.Count == 0
+        return ownerFields.Count == 0 && recordIds.Count == 0 && conditions.Count == 0
             ? (BeverAuthorizationDecision.Forbid, null)
-            : (BeverAuthorizationDecision.Allow, new BeverRowScope(identity.Id, ownerFields.Distinct().ToList(), recordIds.Distinct().ToList()));
+            : (BeverAuthorizationDecision.Allow, new BeverRowScope(identity?.Id, ownerFields.Distinct().ToList(), recordIds.Distinct().ToList(), conditions));
     }
 
     // Assignments keep the casing the role had when assigned; declarations are unique ignoring case.

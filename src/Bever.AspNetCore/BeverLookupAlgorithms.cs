@@ -90,7 +90,7 @@ internal static class BeverLookupAlgorithms
             return string.Empty;
         }
 
-        var node = record[JsonPropertyName(fieldName)];
+        var node = fieldName.Contains('/') ? BeverPaths.Read(record, fieldName) : record[JsonPropertyName(fieldName)];
         if (node is null)
         {
             return string.Empty;

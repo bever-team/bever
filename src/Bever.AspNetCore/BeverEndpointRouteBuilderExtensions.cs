@@ -51,7 +51,7 @@ public static class BeverEndpointRouteBuilderExtensions
         switch (action.Action)
         {
             case BeverEntityAction.Create:
-                group.MapPost(route, async Task<IResult> (JsonObject values, BeverEntityRequestNormalizer normalizer, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+                group.MapPost(route, async Task<IResult> (JsonObject values, BeverEntityRequestNormalizer normalizer, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
                 {
                     var normalized = normalizer.Normalize(action.Entity, values, BeverEntityRequestOperation.Create);
                     var validation = validator.Validate(action.Entity, normalized, BeverEntityRequestOperation.Create);
@@ -60,14 +60,16 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Results.BadRequest(new { errors = validation.Errors });
                     }
 
-                    var authorizationDecision = await authorization.AuthorizeDetailedAsync(action, null, normalized, null, cancellationToken);
+                    // Owner rules and rules may read paths from the submitted references ('Claim/Employee').
+                    BeverEntityRequestNormalizer.ApplyInitialStates(action.Entity, normalized);
+                    var evaluated = await paths.ResolvedCopyAsync(action.Entity, normalized, cancellationToken);
+                    var authorizationDecision = await authorization.AuthorizeDetailedAsync(action, null, evaluated, null, cancellationToken);
                     if (!authorizationDecision.Allowed)
                     {
                         return Denied(authorizationDecision);
                     }
 
-                    BeverEntityRequestNormalizer.ApplyInitialStates(action.Entity, normalized);
-                    var ruleErrors = validator.ValidateRules(action.Entity, normalized);
+                    var ruleErrors = validator.ValidateRules(action.Entity, evaluated);
                     if (ruleErrors.Count > 0)
                     {
                         return Results.BadRequest(new { errors = ruleErrors });
@@ -83,14 +85,14 @@ public static class BeverEndpointRouteBuilderExtensions
 
                     var record = await database.CreateAsync(action.Entity, normalized, cancellationToken);
                     var id = record["id"]?.GetValue<string>();
-                    await references.AddLabelsAsync(action.Entity, [record], cancellationToken);
+                    await references.DecorateAsync(action.Entity, [record], cancellationToken);
                     return Results.Created($"{NormalizePrefix(apiPrefix)}{route}/{id}", record);
                 }).RequireCookieAntiforgery();
                 MapIdentityLookup(group, action, route, hasId: false);
                 break;
 
             case BeverEntityAction.Read:
-                group.MapGet(route, async (BeverAuthorizationEvaluator authorization, BeverReferences references, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+                group.MapGet(route, async (BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
                 {
                     var (authorizationDecision, scope) = await authorization.ResolveScopeAsync([action], cancellationToken);
                     if (!authorizationDecision.Allowed)
@@ -99,15 +101,17 @@ public static class BeverEndpointRouteBuilderExtensions
                     }
 
                     // Limitation: rows are scoped and sorted in memory because lists are unpaged; push both into the provider when lists get paging.
-                    var records = (await database.ListAsync(action.Entity, cancellationToken)).Where(record => scope?.Allows(record) ?? true).ToList();
-                    records.Sort(BeverRecordOrder.For(action));
-                    await references.AddLabelsAsync(action.Entity, records, cancellationToken);
+                    var all = await database.ListAsync(action.Entity, cancellationToken);
+                    await paths.ResolveAsync(action.Entity, all, cancellationToken);
+                    var records = all.Where(record => scope?.Allows(record) ?? true).ToList();
+                    records.Sort(BeverRecordOrder.For(action, paths));
+                    await references.DecorateAsync(action.Entity, records, cancellationToken);
                     return Results.Ok(records);
                 });
 
-                group.MapGet(itemRoute, async (string id, BeverAuthorizationEvaluator authorization, BeverReferences references, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+                group.MapGet(itemRoute, async (string id, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
                 {
-                    var record = await database.GetAsync(action.Entity, id, cancellationToken);
+                    var record = await LoadAsync(database, paths, action.Entity, id, cancellationToken);
                     if (record is null)
                     {
                         return Results.NotFound();
@@ -119,7 +123,7 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Denied(authorizationDecision);
                     }
 
-                    await references.AddLabelsAsync(action.Entity, [record], cancellationToken);
+                    await references.DecorateAsync(action.Entity, [record], cancellationToken);
                     return Results.Ok(record);
                 });
                 break;
@@ -129,7 +133,7 @@ public static class BeverEndpointRouteBuilderExtensions
                 break;
 
             case BeverEntityAction.Update:
-                group.MapPatch(itemRoute, async Task<IResult> (string id, JsonObject values, BeverEntityRequestNormalizer normalizer, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+                group.MapPatch(itemRoute, async Task<IResult> (string id, JsonObject values, BeverEntityRequestNormalizer normalizer, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
                 {
                     var earlyAuthorization = !NeedsCurrentRecord(action)
                         ? await authorization.AuthorizeDetailedAsync(action, id, null, null, cancellationToken)
@@ -139,7 +143,7 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Denied(earlyAuthorization);
                     }
 
-                    var current = await database.GetAsync(action.Entity, id, cancellationToken);
+                    var current = await LoadAsync(database, paths, action.Entity, id, cancellationToken);
                     if (current is null)
                     {
                         return Results.NotFound();
@@ -165,7 +169,7 @@ public static class BeverEndpointRouteBuilderExtensions
                         updated[name] = value?.DeepClone();
                     }
 
-                    var ruleErrors = validator.ValidateRules(action.Entity, updated);
+                    var ruleErrors = validator.ValidateRules(action.Entity, await paths.ResolvedCopyAsync(action.Entity, updated, cancellationToken));
                     if (ruleErrors.Count > 0)
                     {
                         return Results.BadRequest(new { errors = ruleErrors });
@@ -185,14 +189,14 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Results.NotFound();
                     }
 
-                    await references.AddLabelsAsync(action.Entity, [record], cancellationToken);
+                    await references.DecorateAsync(action.Entity, [record], cancellationToken);
                     return Results.Ok(record);
                 }).RequireCookieAntiforgery();
                 MapIdentityLookup(group, action, itemRoute, hasId: true);
                 break;
 
             case BeverEntityAction.Delete:
-                group.MapDelete(itemRoute, async (string id, BeverAuthorizationEvaluator authorization, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+                group.MapDelete(itemRoute, async (string id, BeverAuthorizationEvaluator authorization, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
                 {
                     var earlyAuthorization = !NeedsCurrentRecord(action)
                         ? await authorization.AuthorizeDetailedAsync(action, id, null, null, cancellationToken)
@@ -202,7 +206,7 @@ public static class BeverEndpointRouteBuilderExtensions
                         return Denied(earlyAuthorization);
                     }
 
-                    var current = await database.GetAsync(action.Entity, id, cancellationToken);
+                    var current = await LoadAsync(database, paths, action.Entity, id, cancellationToken);
                     if (current is null)
                     {
                         return Results.NotFound();
@@ -245,7 +249,7 @@ public static class BeverEndpointRouteBuilderExtensions
         var transition = action.Model.Transition!;
         var stateField = action.Entity.Model.Fields.First(field => field.Name == transition.Field!.Segments[0]);
         var stateName = BeverEntityRequestNormalizer.GetRequestFieldName(stateField);
-        group.MapPost($"{itemRoute}/{EntityRouteName.FromActionName(action.Model.Name!)}", async Task<IResult> (string id, HttpRequest request, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+        group.MapPost($"{itemRoute}/{EntityRouteName.FromActionName(action.Model.Name!)}", async Task<IResult> (string id, HttpRequest request, BeverEntityValidator validator, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
         {
             // No body or '{}', read by hand: a bound JSON body would make route matching skip requests without a JSON content type.
             if (request.ContentLength > 0 && !await IsEmptyObjectBodyAsync(request, cancellationToken))
@@ -261,7 +265,7 @@ public static class BeverEndpointRouteBuilderExtensions
                 return Denied(earlyAuthorization);
             }
 
-            var current = await database.GetAsync(action.Entity, id, cancellationToken);
+            var current = await LoadAsync(database, paths, action.Entity, id, cancellationToken);
             if (current is null)
             {
                 return Results.NotFound();
@@ -282,7 +286,7 @@ public static class BeverEndpointRouteBuilderExtensions
             var values = new JsonObject { [stateName] = transition.To };
             var updated = current.DeepClone().AsObject();
             updated[stateName] = transition.To;
-            var ruleErrors = validator.ValidateRules(action.Entity, updated);
+            var ruleErrors = validator.ValidateRules(action.Entity, await paths.ResolvedCopyAsync(action.Entity, updated, cancellationToken));
             if (ruleErrors.Count > 0)
             {
                 return Results.BadRequest(new { errors = ruleErrors });
@@ -296,7 +300,7 @@ public static class BeverEndpointRouteBuilderExtensions
                 return InvalidTransition(action, null);
             }
 
-            await references.AddLabelsAsync(action.Entity, [record], cancellationToken);
+            await references.DecorateAsync(action.Entity, [record], cancellationToken);
             return Results.Ok(record);
         }).RequireCookieAntiforgery();
     }
@@ -314,7 +318,7 @@ public static class BeverEndpointRouteBuilderExtensions
     private static void MapLookup(RouteGroupBuilder group, BeverEntityContext entity)
     {
         var route = "/" + entity.RouteName + "/_lookup";
-        group.MapGet(route, async Task<IResult> (HttpRequest request, BeverAuthorizationEvaluator authorization, BeverReferences references, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+        group.MapGet(route, async Task<IResult> (HttpRequest request, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
         {
             if (!ValidateLookupQuery(request, out var search, out var limit, out var cursor, out var pickerName, out var error))
             {
@@ -335,7 +339,7 @@ public static class BeverEndpointRouteBuilderExtensions
             var capability = BeverLookupCapability.FromAction(picker);
             try
             {
-                var result = await database.LookupAsync(new BeverLookupRequest(entity, capability.LabelField, capability.SearchFields, BeverLookupAlgorithms.NormalizeSearchText(search), limit, cursor, scope, picker.Model.Name ?? string.Empty), cancellationToken);
+                var result = await paths.LookupAsync(new BeverLookupRequest(entity, capability.LabelField, capability.SearchFields, BeverLookupAlgorithms.NormalizeSearchText(search), limit, cursor, scope, picker.Model.Name ?? string.Empty), cancellationToken);
                 return Results.Ok(new { items = result.Items, nextCursor = result.NextCursor });
             }
             catch (BeverLookupInvalidCursorException)
@@ -344,7 +348,7 @@ public static class BeverEndpointRouteBuilderExtensions
             }
         });
 
-        group.MapPost(route + "/hydrate", async Task<IResult> (HttpRequest request, BeverAuthorizationEvaluator authorization, BeverReferences references, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
+        group.MapPost(route + "/hydrate", async Task<IResult> (HttpRequest request, BeverAuthorizationEvaluator authorization, BeverReferences references, BeverPathResolver paths, IBeverDatabaseProvider database, CancellationToken cancellationToken) =>
         {
             var hydration = await TryReadHydrationIdsAsync(request, cancellationToken).ConfigureAwait(false);
             if (!hydration.Success)
@@ -359,7 +363,7 @@ public static class BeverEndpointRouteBuilderExtensions
                 return Denied(authorizationDecision);
             }
 
-            var items = await database.HydrateLookupAsync(new BeverLookupHydrationRequest(entity, BeverReferences.LabelField(entity.Model), hydration.Ids, scope), cancellationToken);
+            var items = await paths.HydrateAsync(new BeverLookupHydrationRequest(entity, BeverReferences.LabelField(entity.Model), hydration.Ids, scope), cancellationToken);
             return Results.Ok(new { items });
         });
     }
@@ -678,8 +682,20 @@ public static class BeverEndpointRouteBuilderExtensions
 
     private sealed record CredentialRequest(string Email, string Password);
 
+    // A stored record with its paths through relationships resolved, for authorization and rules; null when missing.
+    private static async Task<JsonObject?> LoadAsync(IBeverDatabaseProvider database, BeverPathResolver paths, BeverEntityContext entity, string id, CancellationToken cancellationToken)
+    {
+        var record = await database.GetAsync(entity, id, cancellationToken).ConfigureAwait(false);
+        if (record is not null)
+        {
+            await paths.ResolveAsync(entity, [record], cancellationToken).ConfigureAwait(false);
+        }
+
+        return record;
+    }
+
     private static bool NeedsCurrentRecord(BeverActionContext action) =>
-        action.Model.Authorizations.Any(authorization => authorization.Kind == "Path");
+        action.Model.Authorizations.Any(authorization => authorization.Kind == "Path" || authorization.Condition is not null);
 
     private static void MapIdentityLookup(RouteGroupBuilder group, BeverActionContext action, string route, bool hasId)
     {
@@ -693,28 +709,28 @@ public static class BeverEndpointRouteBuilderExtensions
 
         if (hasId)
         {
-            group.MapGet(lookupRoute, (string id, string field, HttpRequest request, BeverAuthorizationEvaluator authorization, IBeverDatabaseProvider database, IBeverIdentityStore store, CancellationToken cancellationToken) =>
-                HandleIdentityLookup(action, id, field, request, authorization, database, store, cancellationToken));
-            group.MapPost(hydrateRoute, (string id, string field, HttpRequest request, BeverAuthorizationEvaluator authorization, IBeverDatabaseProvider database, IBeverIdentityStore store, CancellationToken cancellationToken) =>
-                HandleIdentityHydrate(action, id, field, request, authorization, database, store, cancellationToken));
+            group.MapGet(lookupRoute, (string id, string field, HttpRequest request, BeverAuthorizationEvaluator authorization, IBeverDatabaseProvider database, BeverPathResolver paths, IBeverIdentityStore store, CancellationToken cancellationToken) =>
+                HandleIdentityLookup(action, id, field, request, authorization, database, paths, store, cancellationToken));
+            group.MapPost(hydrateRoute, (string id, string field, HttpRequest request, BeverAuthorizationEvaluator authorization, IBeverDatabaseProvider database, BeverPathResolver paths, IBeverIdentityStore store, CancellationToken cancellationToken) =>
+                HandleIdentityHydrate(action, id, field, request, authorization, database, paths, store, cancellationToken));
         }
         else
         {
             group.MapGet(lookupRoute, (string field, HttpRequest request, BeverAuthorizationEvaluator authorization, IBeverIdentityStore store, CancellationToken cancellationToken) =>
-                HandleIdentityLookup(action, null, field, request, authorization, null, store, cancellationToken));
+                HandleIdentityLookup(action, null, field, request, authorization, null, null, store, cancellationToken));
             group.MapPost(hydrateRoute, (string field, HttpRequest request, BeverAuthorizationEvaluator authorization, IBeverIdentityStore store, CancellationToken cancellationToken) =>
-                HandleIdentityHydrate(action, null, field, request, authorization, null, store, cancellationToken));
+                HandleIdentityHydrate(action, null, field, request, authorization, null, null, store, cancellationToken));
         }
     }
 
-    private static async Task<IResult> HandleIdentityLookup(BeverActionContext action, string? id, string field, HttpRequest request, BeverAuthorizationEvaluator authorization, IBeverDatabaseProvider? database, IBeverIdentityStore store, CancellationToken cancellationToken)
+    private static async Task<IResult> HandleIdentityLookup(BeverActionContext action, string? id, string field, HttpRequest request, BeverAuthorizationEvaluator authorization, IBeverDatabaseProvider? database, BeverPathResolver? paths, IBeverIdentityStore store, CancellationToken cancellationToken)
     {
         if (!ValidateIdentityLookupQuery(request, action.Action, out var search, out var limit, out var cursor, out var error) || !HasIdentityField(action, field))
         {
             return Results.BadRequest(new { errors = new[] { error.Length == 0 ? "invalid identity lookup" : error } });
         }
 
-        var current = id is not null && database is not null ? await database.GetAsync(action.Entity, id, cancellationToken).ConfigureAwait(false) : null;
+        var current = id is not null && database is not null ? await LoadAsync(database, paths!, action.Entity, id, cancellationToken).ConfigureAwait(false) : null;
         if (id is not null && current is null)
         {
             return Results.NotFound();
@@ -737,7 +753,7 @@ public static class BeverEndpointRouteBuilderExtensions
         }
     }
 
-    private static async Task<IResult> HandleIdentityHydrate(BeverActionContext action, string? id, string field, HttpRequest request, BeverAuthorizationEvaluator authorization, IBeverDatabaseProvider? database, IBeverIdentityStore store, CancellationToken cancellationToken)
+    private static async Task<IResult> HandleIdentityHydrate(BeverActionContext action, string? id, string field, HttpRequest request, BeverAuthorizationEvaluator authorization, IBeverDatabaseProvider? database, BeverPathResolver? paths, IBeverIdentityStore store, CancellationToken cancellationToken)
     {
         if (!ValidateHydrateActionQuery(request, action.Action) || !HasIdentityField(action, field))
         {
@@ -750,7 +766,7 @@ public static class BeverEndpointRouteBuilderExtensions
             return Results.BadRequest(new { errors = new[] { "invalid hydrate body" } });
         }
 
-        var current = id is not null && database is not null ? await database.GetAsync(action.Entity, id, cancellationToken).ConfigureAwait(false) : null;
+        var current = id is not null && database is not null ? await LoadAsync(database, paths!, action.Entity, id, cancellationToken).ConfigureAwait(false) : null;
         if (id is not null && current is null)
         {
             return Results.NotFound();
@@ -1018,7 +1034,7 @@ public static class BeverEndpointRouteBuilderExtensions
         {
             var label = BeverReferences.LabelField(action.Entity.Model);
             var search = action.Model.SearchBy is { Count: > 0 }
-                ? action.Model.SearchBy.Select(path => path.Segments[0]).ToList()
+                ? action.Model.SearchBy.Select(path => BeverPaths.Text(path.Segments)).ToList()
                 : IsSearchable(action.Entity.Model.Fields.FirstOrDefault(field => string.Equals(field.Name, label, StringComparison.OrdinalIgnoreCase))?.Type) ? [label] : [];
             return new BeverLookupCapability(label, search);
         }

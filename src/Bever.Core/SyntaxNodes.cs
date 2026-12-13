@@ -49,4 +49,6 @@ public sealed record SearchByClauseSyntax(string Text, SourceSpan Span) : Action
 
 public sealed record TransitionClauseSyntax(string Text, SourceSpan Span) : ActionMemberSyntax(Span);
 
+public sealed record WhenClauseSyntax(string Condition, List<AuthorizationClauseSyntax> Authorizations, SourceSpan Span) : ActionMemberSyntax(Span);
+
 public sealed record UnknownActionMemberSyntax(string Text, SourceSpan Span) : ActionMemberSyntax(Span);

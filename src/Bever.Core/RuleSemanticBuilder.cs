@@ -14,20 +14,22 @@ internal sealed class RuleSemanticBuilder
     };
 
     private readonly EntityModel entity;
+    private readonly IReadOnlyDictionary<string, EntityModel> entities;
     private readonly DiagnosticBag diagnostics;
     private readonly SourceSpan span;
     private readonly List<string> tokens;
     private int position;
 
-    private RuleSemanticBuilder(EntityModel entity, DiagnosticBag diagnostics, SourceSpan span, List<string> tokens)
+    private RuleSemanticBuilder(EntityModel entity, IReadOnlyDictionary<string, EntityModel> entities, DiagnosticBag diagnostics, SourceSpan span, List<string> tokens)
     {
         this.entity = entity;
+        this.entities = entities;
         this.diagnostics = diagnostics;
         this.span = span;
         this.tokens = tokens;
     }
 
-    public static RuleModel? Build(RuleDeclarationSyntax syntax, EntityModel entity, DiagnosticBag diagnostics)
+    public static RuleModel? Build(RuleDeclarationSyntax syntax, EntityModel entity, IReadOnlyDictionary<string, EntityModel> entities, DiagnosticBag diagnostics)
     {
         var text = syntax.Text;
         var messageStart = text.Length > 1 && text[^1] == '"' ? text.LastIndexOf('"', text.Length - 2) : -1;
@@ -38,22 +40,34 @@ internal sealed class RuleSemanticBuilder
             return null;
         }
 
+        var condition = BuildCondition(text[..messageStart], entity, entities, syntax.Span, diagnostics, "BEV6001");
+        return condition is null ? null : new RuleModel(condition, message, syntax.Span);
+    }
+
+    // A condition on its own, as in 'When Status = Draft' under an action; problems are reported with 'code'.
+    public static ExpressionModel? BuildCondition(string text, EntityModel entity, IReadOnlyDictionary<string, EntityModel> entities, SourceSpan span, DiagnosticBag diagnostics, string code)
+    {
         try
         {
-            var builder = new RuleSemanticBuilder(entity, diagnostics, syntax.Span, Tokenize(text[..messageStart]));
+            var builder = new RuleSemanticBuilder(entity, entities, diagnostics, span, Tokenize(text));
+            if (builder.tokens.Count == 0)
+            {
+                throw new RuleError("A condition is required, for example 'Status = Draft'.");
+            }
+
             var condition = builder.ParseOr();
             if (builder.position < builder.tokens.Count)
             {
-                throw new RuleError($"Unexpected '{builder.tokens[builder.position]}' in rule. Combine conditions with And or Or.");
+                throw new RuleError($"Unexpected '{builder.tokens[builder.position]}' in the condition. Combine conditions with And or Or.");
             }
 
-            return new RuleModel(condition, message, syntax.Span);
+            return condition;
         }
         catch (RuleError error)
         {
             if (error.Message.Length > 0)
             {
-                diagnostics.Report("BEV6001", DiagnosticSeverity.Error, error.Message, syntax.Span);
+                diagnostics.Report(code, DiagnosticSeverity.Error, error.Message, span);
             }
 
             return null;
@@ -119,7 +133,7 @@ internal sealed class RuleSemanticBuilder
             }
             else
             {
-                throw new RuleError($"Unexpected '{current}' in rule.");
+                throw new RuleError($"Unexpected '{current}' in the condition.");
             }
 
             tokens.Add(text[start..index]);
@@ -164,7 +178,7 @@ internal sealed class RuleSemanticBuilder
             var inner = ParseOr();
             if (Next() != ")")
             {
-                throw new RuleError("Missing ')' in rule.");
+                throw new RuleError("Missing ')' in the condition.");
             }
 
             return inner;
@@ -189,45 +203,46 @@ internal sealed class RuleSemanticBuilder
         }
 
         var right = Next();
-        var leftField = FieldOf(left);
-        var rightField = FieldOf(right);
+        var leftPath = FieldOf(left);
+        var rightPath = FieldOf(right);
 
         // An enum option wins over a field of the same name: 'Status = Open' compares with the option.
-        if (leftField?.Type?.Kind is "Enum" or "State" && IsOption(leftField, right))
+        if (leftPath?.Field.Type?.Kind is "Enum" or "State" && IsOption(leftPath.Field, right))
         {
-            rightField = null;
+            rightPath = null;
         }
 
-        if (rightField?.Type?.Kind is "Enum" or "State" && IsOption(rightField, left))
+        if (rightPath?.Field.Type?.Kind is "Enum" or "State" && IsOption(rightPath.Field, left))
         {
-            leftField = null;
+            leftPath = null;
         }
 
-        var field = leftField ?? rightField ?? throw new RuleError(IsName(left) || IsName(right)
+        var field = (leftPath ?? rightPath)?.Field ?? throw new RuleError(IsName(left) || IsName(right)
             ? $"'{(IsName(left) ? left : right)}' is not a field of '{entity.Name}'."
             : $"'{left} {op} {right}' compares no field. Compare a field of '{entity.Name}', for example 'Amount > 0'.");
-        if (leftField is not null && rightField is not null)
+        if (leftPath is not null && rightPath is not null)
         {
-            CheckFields(leftField, rightField, op);
+            CheckFields(leftPath.Field, rightPath.Field, op);
         }
 
         var operands = new[]
         {
-            leftField is null ? Value(left, field, op) : FieldExpression(leftField, op),
-            rightField is null ? Value(right, field, op) : FieldExpression(rightField, op)
+            leftPath is null ? Value(left, field, op) : FieldExpression(leftPath, op),
+            rightPath is null ? Value(right, field, op) : FieldExpression(rightPath, op)
         };
         return new ExpressionModel("Compare", op, operands);
     }
 
     private ExpressionModel ParseIn(string left)
     {
-        var field = FieldOf(left) ?? throw new RuleError($"'In' needs a field of '{entity.Name}' on its left, not '{left}'.");
+        var path = FieldOf(left) ?? throw new RuleError($"'In' needs a field of '{entity.Name}' on its left, not '{left}'.");
+        var field = path.Field;
         if (Next() != "(")
         {
             throw new RuleError($"'In' needs a list of values, for example '{left} In (A, B)'.");
         }
 
-        var operands = new List<ExpressionModel> { FieldExpression(field, "=") };
+        var operands = new List<ExpressionModel> { FieldExpression(path, "=") };
         do
         {
             var value = Next();
@@ -248,8 +263,8 @@ internal sealed class RuleSemanticBuilder
         return new ExpressionModel("In", operands: operands);
     }
 
-    // The field a token names, or null when it is a keyword or a literal.
-    private FieldModel? FieldOf(string token)
+    // The field a token names, possibly through relationships ('Category/LimitPerItem'), or null when it is a keyword or a literal.
+    private PathField? FieldOf(string token)
     {
         if (!IsName(token) && token[0] != '/')
         {
@@ -257,21 +272,29 @@ internal sealed class RuleSemanticBuilder
         }
 
         // An empty RuleError stops the rule without a second diagnostic.
-        if (SemanticModelBuilder.ParseFieldName(token, diagnostics, span) is null)
+        var resolved = SemanticModelBuilder.ResolvePath(token, entity, entities, diagnostics, span) ?? throw new RuleError(string.Empty);
+        if (resolved.Field is null && token.Contains('/'))
         {
-            throw new RuleError(string.Empty);
+            throw new RuleError($"'{resolved.Segments[^1]}' in '{token}' is not a field of '{resolved.Entity.Name}'.");
         }
 
-        var field = entity.Fields.FirstOrDefault(candidate => candidate.Name == token);
-        return field is { Type: null } ? throw new RuleError(string.Empty) : field;
+        return resolved.Field switch
+        {
+            null => null,
+            { Type: null } => throw new RuleError(string.Empty),
+            var field => new PathField(field, resolved.Segments)
+        };
     }
+
+    private sealed record PathField(FieldModel Field, string[] Segments);
 
     private static bool IsName(string token) => char.IsAsciiLetter(token[0]) && !Keywords.Contains(token);
 
     private static bool IsOption(FieldModel field, string token) => field.Type!.Options.Any(option => option.Name == token);
 
-    private ExpressionModel FieldExpression(FieldModel field, string op)
+    private ExpressionModel FieldExpression(PathField path, string op)
     {
+        var field = path.Field;
         var kind = Category(field.Type!);
         if (kind == "Relationship" && op is not ("=" or "!="))
         {
@@ -283,7 +306,7 @@ internal sealed class RuleSemanticBuilder
             throw new RuleError($"'{op}' compares numbers, dates, and times; '{field.Name}' can only be compared with '=', '!=', or 'In'.");
         }
 
-        return new ExpressionModel("Field", path: new ReferencePathModel([field.Name]));
+        return new ExpressionModel("Field", path: new ReferencePathModel(path.Segments));
     }
 
     // The non-field side of a comparison with 'field'.

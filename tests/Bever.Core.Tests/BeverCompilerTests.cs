@@ -131,7 +131,7 @@ public sealed class BeverCompilerTests
     [InlineData("On ArrivalOf Task/Reminder\n    Notify /CreatedBy", "BEV0003", "'On' is not supported yet.")]
     [InlineData("Entities Task", "BEV0003", "Unknown declaration 'Entities'. Expected Import, Entity, Identity, Role, or Action.")]
     [InlineData("Action Update Task\n    By Anyone\n    Rule /Title != Null \"Title required\"", "BEV0009", "'Rule' is not supported yet.")]
-    [InlineData("Action Create Task\n    By Anyone\n    OnCreate\n        Set /Title = \"x\"", "BEV0009", "Unknown action member 'OnCreate'. Expected By, OrderBy, SearchBy, or Transition.")]
+    [InlineData("Action Create Task\n    By Anyone\n    OnCreate\n        Set /Title = \"x\"", "BEV0009", "Unknown action member 'OnCreate'. Expected By, When, OrderBy, SearchBy, or Transition.")]
     public void RejectsUnsupportedDeclarationsWithOneErrorPerBlock(string declaration, string code, string message)
     {
         var result = Compile($"Entity Task\n    Field Title Text(100)\n\n{declaration}\n");
@@ -529,7 +529,7 @@ public sealed class BeverCompilerTests
     [InlineData("By Admin", "BEV3021")]
     [InlineData("By Admin Where Level >= Senior", "BEV3005")]
     [InlineData("By /Assignee", "BEV3010")]
-    [InlineData("By Assignee/Manager", "BEV3031")]
+    [InlineData("By Assignee/Manager", "BEV3038")]
     [InlineData("By Owner", "BEV3020")]
     public void RejectsUnsupportedAuthorizationFormsClearly(string authorization, string code)
     {
@@ -616,7 +616,7 @@ public sealed class BeverCompilerTests
     [Theory]
     [InlineData("SearchBy", "BEV3015")]
     [InlineData("SearchBy /Name", "BEV3010")]
-    [InlineData("SearchBy Name/Value", "BEV3031")]
+    [InlineData("SearchBy Name/Value", "BEV3038")]
     [InlineData("SearchBy Missing", "BEV3017")]
     [InlineData("SearchBy Name, Name", "BEV3018")]
     [InlineData("SearchBy Age", "BEV3019")]

@@ -159,7 +159,7 @@ internal static class BeverModelValidator
                     Fail(modelPath, rulePath, "a rule needs a condition and a message");
                 }
 
-                ValidateRuleCondition(rule.Condition, fields, $"{rulePath}.condition", modelPath);
+                ValidateRuleCondition(rule.Condition, model, entity, $"{rulePath}.condition", modelPath);
             }
 
             ValidateRelationshipTargets(model, entity, entityPath, entityNames, modelPath);
@@ -179,7 +179,7 @@ internal static class BeverModelValidator
 
     // The shape the runtime evaluates: boolean nodes over comparisons of a local field. Value types are the compiler's to check.
     // Limitation: a literal that does not parse as its field's type is not caught here; evaluation then fails the request.
-    private static void ValidateRuleCondition(ExpressionModel expression, Dictionary<string, FieldModel> fields, string path, string modelPath)
+    private static void ValidateRuleCondition(ExpressionModel expression, BeverModel model, EntityModel entity, string path, string modelPath)
     {
         var operands = expression.Operands ?? [];
         var valid = expression.Kind switch
@@ -201,13 +201,13 @@ internal static class BeverModelValidator
             var operandPath = $"{path}.operands[{index}]";
             if (expression.Kind is "And" or "Or" or "Not")
             {
-                ValidateRuleCondition(operand, fields, operandPath, modelPath);
+                ValidateRuleCondition(operand, model, entity, operandPath, modelPath);
                 continue;
             }
 
             var value = operand.Kind switch
             {
-                "Field" => operand.Path?.Segments is [var name] && fields.ContainsKey(name),
+                "Field" => operand.Path?.Segments is { Count: > 0 } segments && BeverPaths.Field(model, entity, segments) is not null,
                 "Literal" => operand.Literal?.Value is not null,
                 "Null" or "Today" or "Now" => true,
                 _ => false
@@ -368,6 +368,16 @@ internal static class BeverModelValidator
         {
             var authorization = action.Authorizations[index];
             var path = $"actions[{actionIndex}].authorizations[{index}]";
+            if (authorization.Condition is not null)
+            {
+                if (action.Verb == "Create")
+                {
+                    Fail(modelPath, $"{path}.condition", "a condition reads the stored record, so Create cannot have one");
+                }
+
+                ValidateRuleCondition(authorization.Condition, model, model.Entities.First(entity => entity.Name == action.Entity), $"{path}.condition", modelPath);
+            }
+
             if (authorization.Kind == "Role")
             {
                 if (authorization.Path is not null || !model.Roles.Any(role => role.Name == authorization.Role))
@@ -393,15 +403,12 @@ internal static class BeverModelValidator
                     }
                     break;
                 case "Path":
-                    if (authorization.Path?.Segments is not { Count: 1 })
-                    {
-                        Fail(modelPath, path, "only direct single-segment Identity path authorization is supported");
-                    }
-                    if (fieldsByEntity.TryGetValue(action.Entity, out var fields) && fields.TryGetValue(authorization.Path.Segments[0], out var field) && field.Type is { Kind: "Relationship", TargetKind: "SystemIdentity" })
+                    if (authorization.Path?.Segments is { Count: > 0 } segments &&
+                        BeverPaths.Field(model, model.Entities.First(entity => entity.Name == action.Entity), segments) is { Type: { Kind: "Relationship", TargetKind: "SystemIdentity" } })
                     {
                         break;
                     }
-                    Fail(modelPath, path, "path authorization must target a local Identity relationship field");
+                    Fail(modelPath, path, "path authorization must end at an Identity relationship field, through relationships if need be");
                     break;
                 default:
                     Fail(modelPath, path, $"unsupported authorization kind '{authorization.Kind}'");
@@ -458,9 +465,9 @@ internal static class BeverModelValidator
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for (var searchIndex = 0; searchIndex < action.SearchBy.Count; searchIndex++)
                 {
-                    var name = ValidateReference(action.SearchBy[searchIndex], fields.Keys, $"actions[{actionIndex}].searchBy[{searchIndex}]", modelPath);
+                    var name = ValidatePath(model, action.Entity, action.SearchBy[searchIndex], $"actions[{actionIndex}].searchBy[{searchIndex}]", modelPath, out var searched);
                     AddUnique(seen, name, $"actions[{actionIndex}].searchBy[{searchIndex}]", modelPath);
-                    if (!IsSearchable(fields[name].Type))
+                    if (!IsSearchable(searched.Type))
                     {
                         Fail(modelPath, $"actions[{actionIndex}].searchBy[{searchIndex}]", "search field does not have an allowed searchable type");
                     }
@@ -484,15 +491,15 @@ internal static class BeverModelValidator
                 Fail(modelPath, $"{path}.recordLabel", "record label field does not have an allowed display type");
             }
         }
-        ValidatePresentationFields(presentation.Fields, fields, $"{path}.fields", modelPath);
-        ValidateSurface(presentation.Listing, fields, $"{path}.listing", modelPath);
-        ValidateSurface(presentation.Details, fields, $"{path}.details", modelPath);
+        ValidatePresentationFields(model, entity, presentation.Fields, $"{path}.fields", modelPath);
+        ValidateSurface(model, entity, presentation.Listing, $"{path}.listing", modelPath);
+        ValidateSurface(model, entity, presentation.Details, $"{path}.details", modelPath);
         ValidateInputExperience(model, entity, presentation.Creating, fields, $"{path}.creating", modelPath, creating: true);
         ValidateInputExperience(model, entity, presentation.Editing, fields, $"{path}.editing", modelPath, creating: false);
         ValidateActionOverrides(model, entity, presentation.ActionOverrides, $"{path}.actionOverrides", modelPath);
     }
 
-    private static void ValidatePresentationFields(List<PresentationFieldModel>? presentationFields, Dictionary<string, FieldModel> fields, string path, string modelPath)
+    private static void ValidatePresentationFields(BeverModel model, EntityModel entity, List<PresentationFieldModel>? presentationFields, string path, string modelPath)
     {
         if (presentationFields is null)
         {
@@ -508,16 +515,25 @@ internal static class BeverModelValidator
                 Fail(modelPath, $"{path}[{index}]", "field presentation label is required");
             }
 
-            var name = ValidateReference(field.Field, fields.Keys, $"{path}[{index}].field", modelPath);
+            var name = ValidateShownPath(model, entity, field.Field, $"{path}[{index}].field", modelPath);
             AddUnique(seen, name, $"{path}[{index}].field", modelPath);
         }
     }
 
-    private static void ValidateSurface(PresentationSurfaceModel? surface, Dictionary<string, FieldModel> fields, string path, string modelPath)
+    private static void ValidateSurface(BeverModel model, EntityModel entity, PresentationSurfaceModel? surface, string path, string modelPath)
     {
         if (surface?.Fields is not null)
         {
-            ValidateReferenceList(surface.Fields, fields.Keys, $"{path}.fields", modelPath);
+            if (surface.Fields.Count == 0)
+            {
+                Fail(modelPath, $"{path}.fields", "field projection cannot be empty");
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var index = 0; index < surface.Fields.Count; index++)
+            {
+                AddUnique(seen, ValidateShownPath(model, entity, surface.Fields[index], $"{path}.fields[{index}]", modelPath), $"{path}.fields[{index}]", modelPath);
+            }
         }
     }
 
@@ -676,6 +692,32 @@ internal static class BeverModelValidator
         }
 
         return seen;
+    }
+
+    // A field of the entity, or a path through single-target relationships to a field of another entity.
+    private static string ValidatePath(BeverModel model, string entityName, ReferencePathModel? reference, string path, string modelPath, out FieldModel field)
+    {
+        var entity = model.Entities.First(candidate => candidate.Name == entityName);
+        var resolved = reference?.Segments is { Count: > 0 } segments ? BeverPaths.Field(model, entity, segments) : null;
+        if (resolved is null)
+        {
+            Fail(modelPath, path, "reference must name a field of the entity or a path through relationships to one");
+        }
+
+        field = resolved;
+        return BeverPaths.Text(reference!.Segments);
+    }
+
+    // A shown column: a path must end at a field that is not itself a relationship.
+    private static string ValidateShownPath(BeverModel model, EntityModel entity, ReferencePathModel? reference, string path, string modelPath)
+    {
+        var name = ValidatePath(model, entity.Name, reference, path, modelPath, out var field);
+        if (reference!.Segments.Count > 1 && field.Type?.Kind == "Relationship")
+        {
+            Fail(modelPath, path, "a path shown in presentation must end at a field, not a relationship");
+        }
+
+        return name;
     }
 
     private static string ValidateReference(ReferencePathModel? reference, IEnumerable<string> fields, string path, string modelPath, bool optional = false)

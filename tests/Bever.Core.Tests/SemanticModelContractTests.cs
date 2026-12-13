@@ -85,7 +85,7 @@ public sealed class SemanticModelContractTests
         using var document = JsonDocument.Parse(ReadCanonicalFixture(PopulatedFixture));
         var authorizations = document.RootElement.GetProperty("actions")[0].GetProperty("authorizations");
 
-        Assert.All(authorizations.EnumerateArray(), item => Assert.Equal(["kind", "path", "role"], item.EnumerateObject().Select(property => property.Name).ToArray()));
+        Assert.All(authorizations.EnumerateArray(), item => Assert.Equal(["kind", "path", "role", "condition"], item.EnumerateObject().Select(property => property.Name).ToArray()));
         Assert.Equal(JsonValueKind.Null, authorizations[0].GetProperty("role").ValueKind);
         Assert.Equal("Manager", authorizations[1].GetProperty("role").GetString());
         Assert.Equal(JsonValueKind.Null, authorizations[1].GetProperty("path").ValueKind);
@@ -215,7 +215,9 @@ public sealed class SemanticModelContractTests
             ],
             [
                 new ActionModel("Create", "Task", Span(path, 5, 1, 7, 1), [new AuthorizationModel("Path", Path("Assignee")), new AuthorizationModel("Role", null, "Manager")], null),
-                new ActionModel("Transition", "Task", Span(path, 9, 1, 11, 1), [new AuthorizationModel("Path", Path("Assignee"))], null, null, "Finish", new TransitionModel(Path("Status"), ["Open"], "Done"))
+                new ActionModel("Transition", "Task", Span(path, 9, 1, 11, 1), [new AuthorizationModel("Path", Path("Assignee"))], null, null, "Finish", new TransitionModel(Path("Status"), ["Open"], "Done")),
+                new ActionModel("Update", "Task", Span(path, 12, 1, 14, 1), [new AuthorizationModel("Path", Path("Assignee"), null,
+                    new ExpressionModel("Compare", "=", [new ExpressionModel("Field", path: Path("Status")), new ExpressionModel("Literal", literal: new LiteralValueModel("Identifier", "Open"))]))], null)
             ],
             [new RoleModel("Manager", Span(path, 8, 1, 8, 13))]);
     }

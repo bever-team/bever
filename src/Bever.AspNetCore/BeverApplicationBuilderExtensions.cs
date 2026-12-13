@@ -53,6 +53,7 @@ public static class BeverApplicationBuilderExtensions
                     : CookieSecurePolicy.Always;
             });
         services.AddSingleton<BeverAuthorizationEvaluator>();
+        services.AddSingleton<BeverPathResolver>();
         services.AddSingleton<BeverReferences>();
         services.TryAddSingleton<IBeverDatabaseProvider, SqliteBeverDatabaseProvider>();
         services.TryAddSingleton<IBeverIdentityStore>(serviceProvider =>

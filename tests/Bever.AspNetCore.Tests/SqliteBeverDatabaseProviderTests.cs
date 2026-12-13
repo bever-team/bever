@@ -342,6 +342,13 @@ public sealed class SqliteBeverDatabaseProviderTests
         var deleted = await provider.CreateAsync(entity, new JsonObject { ["name"] = "Alpine", ["active"] = true, ["score"] = 40, ["price"] = 40m, ["shipDate"] = "2026-09-13", ["shipAt"] = "2026-09-13T12:34:56Z", ["status"] = "Open", ["note"] = "x" }, default);
         await provider.DeleteAsync(entity, deleted["id"]!.GetValue<string>(), null, default);
 
+        // A 'When' scope reads fields that are neither the label nor searched, so the provider must load them too.
+        static ExpressionModel Compare(string field, string op, LiteralValueModel value) =>
+            new("Compare", op, [new ExpressionModel("Field", path: new ReferencePathModel([field])), new ExpressionModel("Literal", literal: value)]);
+        var condition = new ExpressionModel("And", operands: [Compare("Status", "=", new LiteralValueModel("Identifier", "Open")), Compare("Score", ">", new LiteralValueModel("Integer", 15))]);
+        var conditional = await provider.LookupAsync(new BeverLookupRequest(entity, "Name", ["Name"], "alp", 10, null, new BeverRowScope(null, [], [], [new BeverScopeCondition(new BeverModel { Entities = [entity.Model] }, entity.Model, condition, null)])), default);
+        Assert.Equal(["The alpha"], conditional.Items.Select(item => item.Label));
+
         var first = await provider.LookupAsync(new BeverLookupRequest(entity, "Name", ["Name"], "alp", 2, null), default);
         Assert.Equal(["Alpha", "alphabet"], first.Items.Select(item => item.Label).ToArray());
         Assert.NotNull(first.NextCursor);

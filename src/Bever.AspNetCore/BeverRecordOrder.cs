@@ -7,24 +7,24 @@ namespace Bever.AspNetCore;
 // List order: the Read action's OrderBy, otherwise newest first. Ties fall back to newest first, then ID.
 internal static class BeverRecordOrder
 {
-    public static Comparison<JsonObject> For(BeverActionContext read)
+    // OrderBy may name a path through relationships ('Claim/Title'); records must carry their resolved paths.
+    public static Comparison<JsonObject> For(BeverActionContext read, BeverPathResolver paths)
     {
         var orderBy = read.Model.OrderBy;
-        var field = orderBy?.Path?.Segments.FirstOrDefault();
+        var segments = orderBy?.Path?.Segments;
         var descending = orderBy?.Direction == "Desc";
-        var type = read.Entity.Model.Fields.FirstOrDefault(candidate => candidate.Name == field)?.Type;
+        var type = segments is null ? null : BeverPaths.Field(paths.Model, read.Entity.Model, segments)?.Type;
         var typeName = type?.Name;
         // Enums sort in declaration order (Low, Normal, High), not alphabetically.
         var options = type?.Kind is "Enum" or "State" ? type.Options.Select(option => option.Name).ToList() : null;
-        var key = field is null ? null : JsonNamingPolicy.CamelCase.ConvertName(field);
 
         return (left, right) =>
         {
-            if (key is not null)
+            if (segments is not null)
             {
                 var compared = options is null
-                    ? CompareValues(left[key], right[key], typeName)
-                    : CompareValues(Rank(left[key], options), Rank(right[key], options), "Int");
+                    ? CompareValues(BeverPaths.Read(left, segments), BeverPaths.Read(right, segments), typeName)
+                    : CompareValues(Rank(BeverPaths.Read(left, segments), options), Rank(BeverPaths.Read(right, segments), options), "Int");
                 if (compared != 0)
                 {
                     return descending ? -compared : compared;

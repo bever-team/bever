@@ -353,7 +353,7 @@ public sealed class PresentationCompilerTests
         yield return Invalid("duplicate-surface-fields", Source("Listing\n    Fields Title\n    Fields Title"), 6, "Duplicate presentation declaration");
         yield return Invalid("duplicate-actions", Source("Actions\nActions"), 5, "Duplicate presentation declaration");
         yield return Invalid("leading-slash", Source("RecordLabel /Title"), 4, "no leading '/'");
-        yield return Invalid("traversal", Source("RecordLabel Title/Value"), 4, "not supported yet");
+        yield return Invalid("traversal", Source("RecordLabel Title/Value"), 4, "takes a field of the entity itself");
         yield return Invalid("unknown-field", Source("RecordLabel Missing"), 4, "Unknown field");
         yield return Invalid("record-label-relationship", """
             Entity User

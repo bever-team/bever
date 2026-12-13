@@ -19,6 +19,9 @@ public sealed class SemanticModelBuilder
 
     private readonly DiagnosticBag diagnostics;
 
+    // Every entity by name, for paths through relationships ('Claim/Status').
+    private IReadOnlyDictionary<string, EntityModel> entitiesByName = new Dictionary<string, EntityModel>();
+
     // Entities each source file may reference: the ones it declares plus the ones it imports.
     private readonly Dictionary<string, HashSet<string>> visibleEntities = new(StringComparer.Ordinal);
 
@@ -109,7 +112,21 @@ public sealed class SemanticModelBuilder
         BuildRoles(roleSyntaxes, identity.Enabled);
 
         var entitiesByName = entities.ToDictionary(entity => entity.Name, StringComparer.Ordinal);
+        this.entitiesByName = entitiesByName;
         ValidateRelationshipTargets(entities, entitiesByName, identity.Enabled);
+
+        // Rules may follow relationships, so they are built once every entity and target is known.
+        foreach (var (syntax, model) in entitySyntaxes)
+        {
+            foreach (var rule in syntax.Members.OfType<RuleDeclarationSyntax>())
+            {
+                if (RuleSemanticBuilder.Build(rule, model, entitiesByName, diagnostics) is { } built)
+                {
+                    model.Rules.Add(built);
+                }
+            }
+        }
+
         var actions = BuildActions(actionSyntaxes, entitiesByName, entityNames, identity.Enabled);
         ValidatePickers(entities, actions);
         WarnWhenCreatorsMayNotSeeTheirRecords(actions);
@@ -360,16 +377,7 @@ public sealed class SemanticModelBuilder
             fields.Add(new FieldModel(field.Name, type, defaultValue, field.Span));
         }
 
-        var entity = new EntityModel(syntax.Name, syntax.Span, fields);
-        foreach (var rule in syntax.Members.OfType<RuleDeclarationSyntax>())
-        {
-            if (RuleSemanticBuilder.Build(rule, entity, diagnostics) is { } model)
-            {
-                entity.Rules.Add(model);
-            }
-        }
-
-        return entity;
+        return new EntityModel(syntax.Name, syntax.Span, fields);
     }
 
     private List<ActionModel> BuildActions(
@@ -438,7 +446,12 @@ public sealed class SemanticModelBuilder
             // Clauses are checked once per declaration and apply to the verbs that accept them,
             // so 'Action Crud Task' may carry OrderBy and SearchBy for its Read.
             var verbs = ExpandActionVerbs(verbText, actionSyntax.Span).ToList();
-            if (!actionSyntax.Members.OfType<AuthorizationClauseSyntax>().Any())
+            if (verbs.Contains("Create") && actionSyntax.Members.FirstOrDefault(member => member is WhenClauseSyntax) is { } createWhen)
+            {
+                diagnostics.Report("BEV2010", DiagnosticSeverity.Error, "'When' is not valid on Create: a new record has no stored values to check. Declare Create in its own action, and put conditions on new records in an entity Rule.", createWhen.Span);
+            }
+
+            if (!HasBy(actionSyntax))
             {
                 diagnostics.Report("BEV2007", DiagnosticSeverity.Error, $"Action '{verbText} {entityName}' must say who may perform it, for example 'By Authenticated'.", actionSyntax.Span);
             }
@@ -498,7 +511,7 @@ public sealed class SemanticModelBuilder
             diagnostics.Report("BEV2008", DiagnosticSeverity.Error, "OrderBy and SearchBy are valid only under Read and Pick, not under a transition.", clause.Span);
         }
 
-        if (!actionSyntax.Members.OfType<AuthorizationClauseSyntax>().Any())
+        if (!HasBy(actionSyntax))
         {
             diagnostics.Report("BEV2007", DiagnosticSeverity.Error, $"Action '{name} {entity.Name}' must say who may perform it, for example 'By Authenticated'.", actionSyntax.Span);
         }
@@ -547,12 +560,43 @@ public sealed class SemanticModelBuilder
         return new TransitionModel(new ReferencePathModel([fieldName]), from, to);
     }
 
-    private IReadOnlyList<AuthorizationModel> BuildActionAuthorizations(ActionDeclarationSyntax actionSyntax, EntityModel entity, bool identityEnabled) =>
-        actionSyntax.Members
-            .OfType<AuthorizationClauseSyntax>()
-            .Select(authorization => ParseAuthorization(authorization.Text, authorization.Span, entity, identityEnabled))
-            .OfType<AuthorizationModel>()
-            .ToList();
+    // Plain 'By' lines and the 'By' lines under each 'When'; a When's condition goes on each of its rules.
+    private List<AuthorizationModel> BuildActionAuthorizations(ActionDeclarationSyntax actionSyntax, EntityModel entity, bool identityEnabled)
+    {
+        var result = new List<AuthorizationModel>();
+        foreach (var member in actionSyntax.Members)
+        {
+            if (member is AuthorizationClauseSyntax by && ParseAuthorization(by.Text, by.Span, entity, identityEnabled) is { } rule)
+            {
+                result.Add(rule);
+            }
+
+            if (member is not WhenClauseSyntax when)
+            {
+                continue;
+            }
+
+            if (when.Authorizations.Count == 0)
+            {
+                diagnostics.Report("BEV2010", DiagnosticSeverity.Error, "'When' needs the 'By' lines it applies to, indented below it.", when.Span);
+            }
+
+            var condition = RuleSemanticBuilder.BuildCondition(when.Condition, entity, entitiesByName, when.Span, diagnostics, "BEV6002");
+            foreach (var conditional in when.Authorizations)
+            {
+                if (ParseAuthorization(conditional.Text, conditional.Span, entity, identityEnabled) is { } model && condition is not null)
+                {
+                    model.Condition = condition;
+                    result.Add(model);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static bool HasBy(ActionDeclarationSyntax actionSyntax) =>
+        actionSyntax.Members.Any(member => member is AuthorizationClauseSyntax || member is WhenClauseSyntax { Authorizations.Count: > 0 });
 
     private OrderByModel? BuildActionOrderBy(ActionDeclarationSyntax actionSyntax, EntityModel entity)
     {
@@ -603,32 +647,30 @@ public sealed class SemanticModelBuilder
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var value in values)
         {
-            var fieldName = ParseFieldName(value, diagnostics, span);
-            if (fieldName is null)
+            if (ResolvePath(value, entity, entitiesByName, diagnostics, span) is not { } resolved)
             {
                 continue;
             }
 
-            if (!seen.Add(fieldName))
+            if (!seen.Add(resolved.Text))
             {
-                diagnostics.Report("BEV3018", DiagnosticSeverity.Error, $"Duplicate SearchBy field '{fieldName}'.", span);
+                diagnostics.Report("BEV3018", DiagnosticSeverity.Error, $"Duplicate SearchBy field '{resolved.Text}'.", span);
                 continue;
             }
 
-            var field = entity.Fields.FirstOrDefault(item => item.Name == fieldName);
-            if (field is null)
+            if (resolved.Field is null)
             {
-                diagnostics.Report("BEV3017", DiagnosticSeverity.Error, $"SearchBy references unknown field '{fieldName}' on entity '{entity.Name}'.", span);
+                diagnostics.Report("BEV3017", DiagnosticSeverity.Error, $"SearchBy references unknown field '{resolved.Segments[^1]}' on entity '{resolved.Entity.Name}'.", span);
                 continue;
             }
 
-            if (!IsSearchable(field.Type))
+            if (!IsSearchable(resolved.Field.Type))
             {
-                diagnostics.Report("BEV3019", DiagnosticSeverity.Error, $"SearchBy field '{fieldName}' does not have a supported searchable type.", span);
+                diagnostics.Report("BEV3019", DiagnosticSeverity.Error, $"SearchBy field '{resolved.Text}' does not have a supported searchable type.", span);
                 continue;
             }
 
-            result.Add(new ReferencePathModel([fieldName]));
+            result.Add(resolved.Model);
         }
 
         return result;
@@ -950,7 +992,7 @@ public sealed class SemanticModelBuilder
     {
         if (text.Contains(" Where ", StringComparison.Ordinal))
         {
-            diagnostics.Report("BEV3005", DiagnosticSeverity.Error, "Conditional rules ('By ... Where ...') are not supported yet. See https://bever.dev/roadmap.", span);
+            diagnostics.Report("BEV3005", DiagnosticSeverity.Error, "Write a condition as a 'When <condition>' line with the 'By' lines it applies to indented below it, not 'By ... Where ...'.", span);
             return null;
         }
 
@@ -967,8 +1009,18 @@ public sealed class SemanticModelBuilder
 
         if (text.Contains('/'))
         {
-            ParseFieldName(text, diagnostics, span);
-            return null;
+            if (ResolvePath(text, entity, entitiesByName, diagnostics, span) is not { } resolved)
+            {
+                return null;
+            }
+
+            if (resolved.Field?.Type is not { Kind: "Relationship", TargetKind: "SystemIdentity" })
+            {
+                diagnostics.Report("BEV3020", DiagnosticSeverity.Error, $"'By {text}' needs '{resolved.Segments[^1]}' on '{resolved.Entity.Name}' to reference Identity, for example 'Field {resolved.Segments[^1]} -> Identity'.", span);
+                return null;
+            }
+
+            return new AuthorizationModel("Path", resolved.Model);
         }
 
         var field = entity.Fields.FirstOrDefault(item => item.Name == text);
@@ -1016,31 +1068,29 @@ public sealed class SemanticModelBuilder
             return null;
         }
 
-        var fieldName = ParseFieldName(parts[0], diagnostics, span);
-        if (fieldName is null)
+        if (parts[0] is "CreatedOn" or "ModifiedOn")
+        {
+            return new OrderByModel(new ReferencePathModel([parts[0]]), direction);
+        }
+
+        if (ResolvePath(parts[0], entity, entitiesByName, diagnostics, span) is not { } resolved)
         {
             return null;
         }
 
-        var field = entity.Fields.FirstOrDefault(candidate => candidate.Name == fieldName);
-        if (fieldName is "CreatedOn" or "ModifiedOn")
+        if (resolved.Field is null)
         {
-            return new OrderByModel(new ReferencePathModel([fieldName]), direction);
-        }
-
-        if (field is null || !IsIdentifier(fieldName))
-        {
-            diagnostics.Report("BEV3007", DiagnosticSeverity.Error, $"OrderBy references unknown field '{parts[0]}' on entity '{entity.Name}'. Use one of its fields, CreatedOn, or ModifiedOn.", span);
+            diagnostics.Report("BEV3007", DiagnosticSeverity.Error, $"OrderBy references unknown field '{parts[0]}' on entity '{resolved.Entity.Name}'. Use one of its fields, CreatedOn, or ModifiedOn.", span);
             return null;
         }
 
-        if (field.Type?.Kind is not ("Primitive" or "Enum" or "State"))
+        if (resolved.Field.Type?.Kind is not ("Primitive" or "Enum" or "State"))
         {
-            diagnostics.Report("BEV3007", DiagnosticSeverity.Error, $"OrderBy cannot sort by relationship field '{fieldName}'.", span);
+            diagnostics.Report("BEV3007", DiagnosticSeverity.Error, $"OrderBy cannot sort by relationship field '{resolved.Text}'.", span);
             return null;
         }
 
-        return new OrderByModel(new ReferencePathModel([fieldName]), direction);
+        return new OrderByModel(resolved.Model, direction);
     }
 
     private static bool IsSearchable(FieldTypeModel? type) =>
@@ -1113,11 +1163,57 @@ public sealed class SemanticModelBuilder
 
         if (text.Contains('/'))
         {
-            diagnostics.Report("BEV3031", DiagnosticSeverity.Error, $"Paths through relationships such as '{text}' are not supported yet. See https://bever.dev/roadmap.", span);
+            diagnostics.Report("BEV3038", DiagnosticSeverity.Error, $"'{text}' goes through a relationship; this place takes a field of the entity itself.", span);
             return null;
         }
 
         return text;
+    }
+
+    // 'Claim/Status' from 'entity': every segment but the last names a single-target relationship to an entity.
+    // Problems on the way are BEV3038; an unknown last segment gives a null Field, which the caller reports in its own words.
+    internal static ResolvedPath? ResolvePath(string text, EntityModel entity, IReadOnlyDictionary<string, EntityModel> entities, DiagnosticBag diagnostics, SourceSpan span)
+    {
+        if (text.StartsWith('/'))
+        {
+            ParseFieldName(text, diagnostics, span);
+            return null;
+        }
+
+        var segments = text.Split('/');
+        if (segments.Any(segment => !IsIdentifier(segment)))
+        {
+            diagnostics.Report("BEV3038", DiagnosticSeverity.Error, $"'{text}' is not a field path. Name fields, separated by '/', for example 'Claim/Status'.", span);
+            return null;
+        }
+
+        var current = entity;
+        for (var index = 0; index < segments.Length - 1; index++)
+        {
+            var hop = current.Fields.FirstOrDefault(field => field.Name == segments[index]);
+            if (hop is null)
+            {
+                diagnostics.Report("BEV3038", DiagnosticSeverity.Error, $"'{segments[index]}' in '{text}' is not a field of '{current.Name}'.", span);
+                return null;
+            }
+
+            if (hop.Type is not { Kind: "Relationship", TargetKind: "Application", Targets.Count: 1 } type || !entities.TryGetValue(type.Targets[0], out var next))
+            {
+                diagnostics.Report("BEV3038", DiagnosticSeverity.Error, $"'{string.Join('/', segments[..(index + 1)])}' is not a relationship to an entity, so '{text}' cannot continue past it.", span);
+                return null;
+            }
+
+            current = next;
+        }
+
+        return new ResolvedPath(segments, current, current.Fields.FirstOrDefault(field => field.Name == segments[^1]));
+    }
+
+    internal sealed record ResolvedPath(string[] Segments, EntityModel Entity, FieldModel? Field)
+    {
+        public ReferencePathModel Model => new(Segments);
+
+        public string Text => string.Join('/', Segments);
     }
 
     private void ValidatePickers(IReadOnlyList<EntityModel> entities, IReadOnlyList<ActionModel> actions)
@@ -1162,16 +1258,16 @@ public sealed class SemanticModelBuilder
         foreach (var create in actions.Where(action => action.Verb == "Create"))
         {
             var read = actions.FirstOrDefault(action => action.Verb == "Read" && action.Entity == create.Entity);
-            if (read is null || read.Authorizations.Any(rule => rule.Kind is "Anyone" or "Authenticated"))
+            if (read is null || read.Authorizations.Any(rule => rule.Kind is "Anyone" or "Authenticated" && rule.Condition is null))
             {
                 continue;
             }
 
             // Members of a role that may read see every record, so creating through that role is fine.
-            var owners = read.Authorizations.Where(rule => rule.Kind == "Path").Select(rule => rule.Path!.Segments[0]).ToList();
+            var owners = read.Authorizations.Where(rule => rule.Kind == "Path").Select(rule => string.Join('/', rule.Path!.Segments)).ToList();
             var readerRoles = read.Authorizations.Where(rule => rule.Kind == "Role").Select(rule => rule.Role).ToList();
             var creatorsSee = create.Authorizations.Count > 0 &&
-                create.Authorizations.All(rule => (rule.Kind == "Path" && owners.Contains(rule.Path!.Segments[0])) || (rule.Kind == "Role" && readerRoles.Contains(rule.Role)));
+                create.Authorizations.All(rule => (rule.Kind == "Path" && owners.Contains(string.Join('/', rule.Path!.Segments))) || (rule.Kind == "Role" && readerRoles.Contains(rule.Role)));
             if (owners.Count == 0 || creatorsSee)
             {
                 continue;

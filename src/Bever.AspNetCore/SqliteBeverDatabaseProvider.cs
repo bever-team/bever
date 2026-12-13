@@ -46,7 +46,7 @@ public sealed class SqliteBeverDatabaseProvider : IBeverDatabaseProvider
     }
 
     private static IReadOnlyList<string> LookupColumns(BeverEntityContext entity, string labelField, IReadOnlyList<string> searchFields, BeverRowScope? scope) =>
-        searchFields.Append(labelField).Concat(scope?.OwnerFields ?? [])
+        searchFields.Append(labelField).Concat(scope?.Fields ?? [])
             .Where(field => entity.Model.Fields.Any(candidate => string.Equals(candidate.Name, field, StringComparison.OrdinalIgnoreCase)))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();

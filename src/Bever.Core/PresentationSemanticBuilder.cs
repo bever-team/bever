@@ -83,8 +83,8 @@ internal sealed class PresentationSemanticBuilder
                     }
                     break;
                 case "Field":
-                    var fieldPath = ParseFieldPath(value, entity, member.Span, "Field");
-                    if (fieldPath is not null && !fieldOverrides.Add(FieldName(fieldPath)))
+                    var fieldPath = ParseFieldPath(value, entity, member.Span, "Field", allowPath: true);
+                    if (fieldPath is not null && !fieldOverrides.Add(string.Join('/', fieldPath.Segments)))
                     {
                         Error($"Duplicate presentation Field '{value}'.", member.Span);
                     }
@@ -155,7 +155,7 @@ internal sealed class PresentationSemanticBuilder
             }
 
             CheckUnique(seen, "Fields", member.Span);
-            fields = ParseFieldProjection(value, entity, member.Span);
+            fields = ParseFieldProjection(value, entity, member.Span, allowPath: true);
             RequireNoChildren(member);
         }
 
@@ -424,7 +424,7 @@ internal sealed class PresentationSemanticBuilder
         return values;
     }
 
-    private IReadOnlyList<ReferencePathModel> ParseFieldProjection(string value, EntityModel entity, SourceSpan span)
+    private IReadOnlyList<ReferencePathModel> ParseFieldProjection(string value, EntityModel entity, SourceSpan span, bool allowPath = false)
     {
         var values = value.Split(',', StringSplitOptions.TrimEntries);
         if (values.Length == 0 || values.Any(item => item.Length == 0))
@@ -437,12 +437,12 @@ internal sealed class PresentationSemanticBuilder
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var valuePart in values)
         {
-            var path = ParseFieldPath(valuePart, entity, span, "Fields");
+            var path = ParseFieldPath(valuePart, entity, span, "Fields", allowPath);
             if (path is null)
             {
                 continue;
             }
-            if (!seen.Add(FieldName(path)))
+            if (!seen.Add(string.Join('/', path.Segments)))
             {
                 Error($"Duplicate field path '{valuePart}'.", span);
             }
@@ -451,8 +451,32 @@ internal sealed class PresentationSemanticBuilder
         return result;
     }
 
-    private ReferencePathModel? ParseFieldPath(string text, EntityModel entity, SourceSpan span, string owner)
+    // Listing and Details columns and their labels may show a related record's field ('Claim/Status'); forms, inputs,
+    // and the record label take the entity's own fields.
+    private ReferencePathModel? ParseFieldPath(string text, EntityModel entity, SourceSpan span, string owner, bool allowPath = false)
     {
+        if (allowPath && text.Contains('/'))
+        {
+            if (SemanticModelBuilder.ResolvePath(text, entity, entities, diagnostics, span) is not { } resolved)
+            {
+                return null;
+            }
+
+            if (resolved.Field is null)
+            {
+                Error($"Unknown field path '{text}': '{resolved.Entity.Name}' has no field '{resolved.Segments[^1]}'.", span);
+                return null;
+            }
+
+            if (resolved.Field.Type?.Kind == "Relationship")
+            {
+                Error($"'{text}' ends at a relationship. Show a field of the related record instead, for example '{text}/Name'.", span);
+                return null;
+            }
+
+            return resolved.Model;
+        }
+
         var name = SemanticModelBuilder.ParseFieldName(text, diagnostics, span);
         if (name is null)
         {

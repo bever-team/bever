@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Bever.Model;
 
@@ -5,9 +6,11 @@ namespace Bever.AspNetCore;
 
 // Pickers, reference checks on save, and record labels. Read and Pick decide who sees which rows of an
 // entity; a relationship field may only store a row its picker offers to the caller.
-internal sealed class BeverReferences(BeverRuntime runtime, BeverAuthorizationEvaluator authorization, IBeverDatabaseProvider database, IBeverIdentityStore identities)
+internal sealed class BeverReferences(BeverRuntime runtime, BeverAuthorizationEvaluator authorization, BeverPathResolver paths, IBeverIdentityStore identities)
 {
     public const string LabelsProperty = "_labels";
+    public const string PathsProperty = "_paths";
+    public const string ActionsProperty = "_actions";
 
     // Read and every Pick of an entity: together they decide who may see its labels.
     public IReadOnlyList<BeverActionContext> SeeingActions(BeverEntityContext entity) =>
@@ -42,7 +45,116 @@ internal sealed class BeverReferences(BeverRuntime runtime, BeverAuthorizationEv
         return errors;
     }
 
-    public async Task AddLabelsAsync(BeverEntityContext entity, IReadOnlyList<JsonObject> records, CancellationToken cancellationToken)
+    // Every record a response returns: '_labels' for its references, '_paths' for the related values its presentation
+    // shows, and '_actions' for what the caller may do with it now. Server-only resolved values are removed.
+    public async Task DecorateAsync(BeverEntityContext entity, IReadOnlyList<JsonObject> records, CancellationToken cancellationToken)
+    {
+        await AddLabelsAsync(entity, records, cancellationToken).ConfigureAwait(false);
+        var tables = new BeverPathResolver.Tables(paths);
+        foreach (var record in records)
+        {
+            record.Remove(BeverPaths.ResolvedProperty);
+        }
+
+        await paths.ResolveAsync(entity.Model, records, paths.RequiredPaths(entity.Model), tables, cancellationToken).ConfigureAwait(false);
+        await AddActionsAsync(entity, records, cancellationToken).ConfigureAwait(false);
+        await AddPathsAsync(entity, records, tables, cancellationToken).ConfigureAwait(false);
+        foreach (var record in records)
+        {
+            record.Remove(BeverPaths.ResolvedProperty);
+        }
+    }
+
+    // Read, Update, Delete, and the transitions whose From state the record is in, when the caller's rules allow them.
+    private async Task AddActionsAsync(BeverEntityContext entity, IReadOnlyList<JsonObject> records, CancellationToken cancellationToken)
+    {
+        var actions = runtime.Actions.Where(action => action.Entity == entity && action.Action is not (BeverEntityAction.Create or BeverEntityAction.Pick)).ToList();
+        var allows = await authorization.RecordActionCheckerAsync(entity, actions, cancellationToken).ConfigureAwait(false);
+        foreach (var record in records)
+        {
+            var names = new JsonArray();
+            foreach (var action in actions.Where(action => allows(action, record) && InFromState(action, record)))
+            {
+                names.Add(action.Action == BeverEntityAction.Transition ? action.Model.Name : action.Action.ToString());
+            }
+
+            record[ActionsProperty] = names;
+        }
+    }
+
+    private static bool InFromState(BeverActionContext action, JsonObject record) =>
+        action.Model.Transition is not { } transition ||
+        (BeverPaths.Read(record, transition.Field!.Segments) is JsonValue value && value.TryGetValue<string>(out var state) && transition.From.Contains(state));
+
+    // A displayed related value is shown only when the caller may Read every record on its path; otherwise null.
+    private async Task AddPathsAsync(BeverEntityContext entity, IReadOnlyList<JsonObject> records, BeverPathResolver.Tables tables, CancellationToken cancellationToken)
+    {
+        var shown = new[] { entity.Model.Presentation?.Listing, entity.Model.Presentation?.Details }
+            .SelectMany(surface => surface?.Fields ?? [])
+            .Where(path => path.Segments.Count > 1)
+            .DistinctBy(path => BeverPaths.Text(path.Segments))
+            .ToList();
+        var readers = new Dictionary<EntityModel, (BeverAuthorizationDecision Decision, BeverRowScope? Scope)?>();
+        foreach (var record in records)
+        {
+            var values = new JsonObject();
+            foreach (var path in shown)
+            {
+                values[BeverPaths.Text(path.Segments)] = await VisibleValueAsync(entity.Model, record, path.Segments, tables, readers, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (shown.Count > 0)
+            {
+                record[PathsProperty] = values;
+            }
+        }
+    }
+
+    private async Task<JsonNode?> VisibleValueAsync(EntityModel entity, JsonObject record, IReadOnlyList<string> path, BeverPathResolver.Tables tables, Dictionary<EntityModel, (BeverAuthorizationDecision Decision, BeverRowScope? Scope)?> readers, CancellationToken cancellationToken)
+    {
+        var current = (Entity: entity, Record: record);
+        foreach (var hop in path.Take(path.Count - 1))
+        {
+            if (await paths.FollowAsync(current.Entity, current.Record, [hop], tables, cancellationToken).ConfigureAwait(false) is not { } next ||
+                !await CanReadAsync(next.Entity, next.Record, tables, readers, cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            current = next;
+        }
+
+        return current.Record[JsonNamingPolicy.CamelCase.ConvertName(path[^1])]?.DeepClone();
+    }
+
+    private async Task<bool> CanReadAsync(EntityModel entity, JsonObject record, BeverPathResolver.Tables tables, Dictionary<EntityModel, (BeverAuthorizationDecision Decision, BeverRowScope? Scope)?> readers, CancellationToken cancellationToken)
+    {
+        if (!readers.TryGetValue(entity, out var reader))
+        {
+            var read = runtime.Actions.FirstOrDefault(action => action.Entity.Model == entity && action.Action == BeverEntityAction.Read);
+            reader = read is null ? null : await authorization.ResolveScopeAsync([read], cancellationToken).ConfigureAwait(false);
+            readers[entity] = reader;
+        }
+
+        if (reader is not { Decision.Allowed: true } allowed)
+        {
+            return false;
+        }
+
+        if (allowed.Scope is null)
+        {
+            return true;
+        }
+
+        if (allowed.Scope.ReadsPaths && record[BeverPaths.ResolvedProperty] is null)
+        {
+            await paths.ResolveAsync(entity, [record], paths.RequiredPaths(entity), tables, cancellationToken).ConfigureAwait(false);
+        }
+
+        return allowed.Scope.Allows(record);
+    }
+
+    private async Task AddLabelsAsync(BeverEntityContext entity, IReadOnlyList<JsonObject> records, CancellationToken cancellationToken)
     {
         var labelsByField = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
         foreach (var field in entity.Model.Fields.Where(IsSingleTargetRelationship))
@@ -100,7 +212,7 @@ internal sealed class BeverReferences(BeverRuntime runtime, BeverAuthorizationEv
         // Limitation: 500-ID chunks keep SQLite under its parameter limit; page lists before they get much larger.
         foreach (var chunk in ids.Chunk(500))
         {
-            foreach (var item in await database.HydrateLookupAsync(new BeverLookupHydrationRequest(target, LabelField(target.Model), chunk, scope), cancellationToken).ConfigureAwait(false))
+            foreach (var item in await paths.HydrateAsync(new BeverLookupHydrationRequest(target, LabelField(target.Model), chunk, scope), cancellationToken).ConfigureAwait(false))
             {
                 labels[item.Id] = item.Label;
             }
@@ -124,7 +236,7 @@ internal sealed class BeverReferences(BeverRuntime runtime, BeverAuthorizationEv
 
         var (decision, scope) = await authorization.ResolveScopeAsync([picker], cancellationToken).ConfigureAwait(false);
         return decision.Allowed &&
-            (await database.HydrateLookupAsync(new BeverLookupHydrationRequest(target, string.Empty, [id], scope), cancellationToken).ConfigureAwait(false)).Count > 0;
+            (await paths.HydrateAsync(new BeverLookupHydrationRequest(target, string.Empty, [id], scope), cancellationToken).ConfigureAwait(false)).Count > 0;
     }
 
     private BeverEntityContext Target(FieldTypeModel type) =>

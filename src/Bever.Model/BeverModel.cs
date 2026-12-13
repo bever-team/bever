@@ -625,11 +625,12 @@ public sealed class AuthorizationModel
     {
     }
 
-    public AuthorizationModel(string kind, ReferencePathModel? path, string? role = null)
+    public AuthorizationModel(string kind, ReferencePathModel? path, string? role = null, ExpressionModel? condition = null)
     {
         Kind = kind;
         Path = path;
         Role = role;
+        Condition = condition;
     }
 
     public string Kind { get; set; } = string.Empty;
@@ -637,6 +638,9 @@ public sealed class AuthorizationModel
     public ReferencePathModel? Path { get; set; }
 
     public string? Role { get; set; }
+
+    /// <summary>From <c>When</c>: the rule allows only while this holds for the stored record. An unknown result denies.</summary>
+    public ExpressionModel? Condition { get; set; }
 }
 
 public sealed class OrderByModel

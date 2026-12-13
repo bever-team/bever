@@ -10,7 +10,7 @@ How `Bever.AspNetCore` turns the semantic model into an HTTP API. The routes and
 
 ## Requests
 
-Request bodies are closed: unknown fields, system fields, state fields, and `_labels` are rejected with `400`. On create, omitted fields take their defaults and required fields must be present; on patch, only sent fields change and `null` clears an optional field. Values are normalized to canonical formats (`BeverValueFormats`): enums accept an option's integer value and store its name, `DateTime` is stored as UTC.
+Request bodies are closed: unknown fields, system fields, state fields, `_labels`, `_paths`, and `_actions` are rejected with `400`. On create, omitted fields take their defaults and required fields must be present; on patch, only sent fields change and `null` clears an optional field. Values are normalized to canonical formats (`BeverValueFormats`): enums accept an option's integer value and store its name, `DateTime` is stored as UTC.
 
 Validation errors are `400 { "errors": [{ "field", "message" }] }`, with one message per field explaining how to fix it.
 
@@ -21,6 +21,22 @@ Entity `Rule`s are checked by `BeverEntityValidator.ValidateRules` after value v
 A `State` field changes only through its transitions; a new record starts in the field's default state, set after validation. A transition request takes no input (no body or `{}`) and runs in this order: authorization against the stored record (`404` when it is missing), then the From check (`409 { "error": { "code": "InvalidTransition" } }`), then entity rules against the record in its new state (`400`), then the write. Authorizing first keeps the `409` from telling a caller anything about a record they may not transition.
 
 The write goes through `IBeverDatabaseProvider.TransitionAsync`, which changes the row only while the field still holds one of the From states (SQLite: `UPDATE … WHERE "Status" IN (…)`). Two transitions racing from the same state therefore cannot both apply; the loser gets `409`. A transition sets `ModifiedBy` and `ModifiedOn` like an update.
+
+## Paths through relationships
+
+A field path may follow single-target relationships to another entity's field (`Claim/Department/Head`) in owner rules, `When` and entity-rule conditions, `OrderBy`, `SearchBy`, and `Listing`/`Details` fields. `BeverPathResolver` resolves the paths the runtime reads on an entity (`RequiredPaths`) into a server-only `_resolved` object on each record before authorization, rules, row scope, ordering, and search; `BeverPaths.Read` reads a path from it. Resolution ignores what the caller may read and is never returned: `_resolved` is removed before a record leaves the server. An empty or deleted hop makes the value empty, so a rule passes (unknown), a `When` denies, and an owner rule matches no one. Create resolves paths from the submitted references, and update re-resolves the record as it will be before checking rules. Rules are checked only when the record itself is saved.
+
+Providers load whole records or plain columns, so a lookup or hydration whose search fields or row scope read a path (`BeverRowScope.ReadsPaths`) is filtered by the runtime from `ListAsync` instead of the provider's `LookupAsync`. Limitation: each hop loads the target entity's live records once per call; join in the provider when lists get paging.
+
+## Responses
+
+`BeverReferences.DecorateAsync` finishes every returned record:
+
+- `_labels`: each set single-target reference's label (see [References and pickers](#references-and-pickers)).
+- `_paths`: the values of the entity's `Listing` and `Details` paths, keyed by path text (`"Claim/Title"`). A value is shown only when the caller may `Read` every related record on the way (its Read scope allows it); otherwise it is `null`. Declaring a column never widens what anyone can read.
+- `_actions`: the record actions the caller may perform on the record now: `Read`, `Update`, `Delete`, and the name of each transition whose From state the record is in. It applies the same rules, conditions, Administrators, and grants as the routes, with the caller's identity, roles, and grants loaded once per response. The generated client shows exactly these controls.
+
+All three are response-only and refused in requests.
 
 ## Authorization
 
@@ -33,6 +49,8 @@ The write goes through `IBeverDatabaseProvider.TransitionAsync`, which changes t
 | `By <Role>` | a live identity assigned the role |
 | `By <Field>` | a live identity equal to the record's `-> Identity` field |
 
+A rule under `When <condition>` allows only while its condition holds for the stored record (`AuthorizationModel.Condition`). Conditions use the entity-rule evaluator (`BeverEntityValidator.Evaluate`), but the outcome is the opposite of rules for an unknown result: an empty field makes the condition unknown, and unknown denies, so a missing value never grants access. Create cannot have conditions. Actions with a condition always load the stored record before authorizing, like owner rules. A refusal is the usual `403` with no body.
+
 - **Roles** are checked against the account's assignments on every request (`IBeverIdentityStore.ListRolesAsync`), so a revoked role stops working at once. Assignments compare ignoring case, matching how declarations are unique. Removing a role from the model leaves its assignments in place without effect; declaring it again restores them.
 - **Create** compares the field with the normalized request value. **Update**, **Delete**, and transitions compare with the stored record, so a request cannot take over a record by changing its owner.
 - A live identity is a signed-in account that exists, is not disabled or deleted, and whose session validation claim (`bever_session_validation`, the account's session version and security stamp) still matches. A cookie for an account that is no longer live is treated as unauthenticated.
@@ -44,10 +62,10 @@ The write goes through `IBeverDatabaseProvider.TransitionAsync`, which changes t
 On `Read` and `Pick`, owner rules filter instead of refusing. `ResolveScopeAsync` resolves which rows a caller may see through a set of actions:
 
 - a matching `Anyone` rule, an `Authenticated` rule with a live identity, a role the caller is assigned, an Administrator, or an entity-wide grant: every row (`null` scope);
-- otherwise, for a live identity: rows whose field holds the caller, plus rows named by the caller's record grants for that verb (`BeverRowScope { ActorId, OwnerFields, RecordIds }`), which may be empty;
+- otherwise: rows whose field holds the caller, rows named by the caller's record grants for that verb, and rows a matching conditional rule allows (`BeverRowScope { ActorId, OwnerFields, RecordIds, Conditions }`). A conditional `Anyone`, `Authenticated`, or role rule adds its condition; a conditional owner rule adds its condition together with its field. A signed-out caller allowed only by conditional `Anyone` rules gets a scope with a null `ActorId`;
 - otherwise `401` (a rule needed an identity) or `403`.
 
-Lists, lookups, hydration, and label resolution all apply the scope. Providers receive it and must filter by it.
+Lists, lookups, hydration, and label resolution all apply the scope. Providers receive it and must filter by it: `BeverRowScope.Allows(record)` decides, and `BeverRowScope.Fields` names the fields it reads, which a provider must load for every row it filters.
 
 ## References and pickers
 

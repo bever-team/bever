@@ -5,7 +5,7 @@ using Bever.Model;
 
 namespace Bever.AspNetCore;
 
-internal sealed class BeverEntityValidator
+internal sealed class BeverEntityValidator(BeverRuntime runtime)
 {
     public BeverEntityValidationResult Validate(BeverEntityContext entity, JsonObject values, BeverEntityRequestOperation operation)
     {
@@ -51,7 +51,7 @@ internal sealed class BeverEntityValidator
         var errors = new List<BeverEntityValidationError>();
         foreach (var rule in entity.Model.Rules)
         {
-            if (Evaluate(rule.Condition!, entity.Model, record) == false)
+            if (Evaluate(rule.Condition!, runtime.Model, entity.Model, record) == false)
             {
                 errors.Add(new BeverEntityValidationError(BeverEntityRequestNormalizer.GetRequestFieldName(FirstField(rule.Condition!, entity.Model)), rule.Message));
             }
@@ -60,19 +60,19 @@ internal sealed class BeverEntityValidator
         return errors;
     }
 
-    private static bool? Evaluate(ExpressionModel expression, EntityModel entity, JsonObject record) => expression.Kind switch
+    internal static bool? Evaluate(ExpressionModel expression, BeverModel model, EntityModel entity, JsonObject record) => expression.Kind switch
     {
-        "And" => expression.Operands.Aggregate((bool?)true, (result, operand) => result & Evaluate(operand, entity, record)),
-        "Or" => expression.Operands.Aggregate((bool?)false, (result, operand) => result | Evaluate(operand, entity, record)),
-        "Not" => !Evaluate(expression.Operands[0], entity, record),
-        "Compare" => Compare(expression, entity, record),
-        "In" => In(expression, entity, record),
+        "And" => expression.Operands.Aggregate((bool?)true, (result, operand) => result & Evaluate(operand, model, entity, record)),
+        "Or" => expression.Operands.Aggregate((bool?)false, (result, operand) => result | Evaluate(operand, model, entity, record)),
+        "Not" => !Evaluate(expression.Operands[0], model, entity, record),
+        "Compare" => Compare(expression, model, entity, record),
+        "In" => In(expression, model, entity, record),
         _ => throw new InvalidOperationException($"Unsupported rule expression '{expression.Kind}'.")
     };
 
-    private static bool? Compare(ExpressionModel expression, EntityModel entity, JsonObject record)
+    private static bool? Compare(ExpressionModel expression, BeverModel model, EntityModel entity, JsonObject record)
     {
-        var field = FirstField(expression, entity);
+        var field = ComparedField(expression, model, entity);
         if (expression.Operands.Any(operand => operand.Kind == "Null"))
         {
             var isNull = ValueOf(expression.Operands.First(operand => operand.Kind == "Field"), field, entity, record) is null;
@@ -99,9 +99,9 @@ internal sealed class BeverEntityValidator
         };
     }
 
-    private static bool? In(ExpressionModel expression, EntityModel entity, JsonObject record)
+    private static bool? In(ExpressionModel expression, BeverModel model, EntityModel entity, JsonObject record)
     {
-        var field = FirstField(expression, entity);
+        var field = ComparedField(expression, model, entity);
         var value = ValueOf(expression.Operands[0], field, entity, record);
         return value is null ? null : expression.Operands.Skip(1).Any(option => Equals(value, ValueOf(option, field, entity, record)));
     }
@@ -111,7 +111,7 @@ internal sealed class BeverEntityValidator
     {
         var text = operand.Kind switch
         {
-            "Field" => record[BeverEntityRequestNormalizer.GetRequestFieldName(entity.Fields.First(candidate => candidate.Name == operand.Path!.Segments[0]))] switch
+            "Field" => BeverPaths.Read(record, operand.Path!.Segments) switch
             {
                 null => null,
                 JsonValue value when value.GetValueKind() == JsonValueKind.String => value.GetValue<string>(),
@@ -140,7 +140,11 @@ internal sealed class BeverEntityValidator
         };
     }
 
-    // Rule errors belong to the rule's first field, so forms show them next to that input.
+    // The field a comparison is typed by: where its first field path ends, through relationships if need be.
+    private static FieldModel ComparedField(ExpressionModel expression, BeverModel model, EntityModel entity) =>
+        BeverPaths.Field(model, entity, BeverPaths.Of(expression).First())!;
+
+    // Rule errors belong to the rule's first field (for a path, the relationship it starts with), so forms show them next to that input.
     private static FieldModel FirstField(ExpressionModel expression, EntityModel entity) =>
         expression.Kind == "Field"
             ? entity.Fields.First(field => field.Name == expression.Path!.Segments[0])

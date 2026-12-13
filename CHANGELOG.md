@@ -4,6 +4,8 @@
 
 - Language 0.7: `State(...)` fields and named transition actions (`Action Submit Claim` with `Transition Status Draft -> Submitted`). A state changes only through its transitions, each with its own `By` rules.
 - Semantic model 0.11: field type kind `State`, action verb `Transition` with a `transition` object.
+- `When <condition>` blocks on actions: the `By` lines under a `When` allow only while the condition holds for the stored record, and on `Read` and `Pick` they filter lists and lookups. The model carries the condition on each authorization (`condition`). `BeverRowScope` gains `Conditions` and `Fields`, and its `ActorId` may be null.
+- Paths through relationships (`Claim/Department/Head`) in `By`, `When`, `Rule`, `OrderBy`, `SearchBy`, and `Listing`/`Details` fields. Records in responses carry `_paths` (shown related values, only where the caller may read every hop) and `_actions` (what the caller may do with the record now).
 - Runtime: `POST /{entity}/{id}/{transition}` with a guarded write, so concurrent transitions from the same state cannot both apply (`409 InvalidTransition`). Create and update refuse state fields. `IBeverDatabaseProvider` gains `TransitionAsync`.
 
 ## 0.1.0-prealpha.1

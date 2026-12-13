@@ -14,7 +14,7 @@ public sealed class BeverParser
     // Planned language features that are reserved but not implemented yet. Rule is implemented on entities only.
     private static readonly HashSet<string> PlannedKeywords = new(StringComparer.Ordinal)
     {
-        "Aggregate", "Approval", "Audit", "Computed", "Notify", "On", "Query", "Rule", "Schedule", "Seed", "When"
+        "Aggregate", "Approval", "Audit", "Computed", "Notify", "On", "Query", "Rule", "Schedule", "Seed"
     };
 
     public CompilationUnitSyntax Parse(SourceText source)
@@ -152,6 +152,23 @@ public sealed class BeverParser
                 if (currentAction is not null)
                 {
                     var actionMemberIndentation = currentAction.MemberIndentation ??= indentation;
+                    // 'When <condition>' holds the 'By' lines indented below it.
+                    if (indentation > actionMemberIndentation && currentAction.Members.LastOrDefault() is WhenClauseSyntax when &&
+                        (when.Authorizations.Count == 0 || when.Authorizations[0].Span.Start.Column - 1 == indentation))
+                    {
+                        if (trimmed.StartsWith("By ", StringComparison.Ordinal) || trimmed == "By")
+                        {
+                            when.Authorizations.Add(new AuthorizationClauseSyntax(trimmed["By".Length..].Trim(), span));
+                        }
+                        else
+                        {
+                            diagnostics.Report("BEV0009", DiagnosticSeverity.Error, $"Only 'By' lines go under 'When', not '{trimmed.Split(' ', 2)[0]}'.", span);
+                            skipDeeperThan = indentation;
+                        }
+
+                        continue;
+                    }
+
                     if (indentation > actionMemberIndentation)
                     {
                         diagnostics.Report("BEV0009", DiagnosticSeverity.Error, $"Unexpected nested action member: {trimmed}", span);
@@ -407,7 +424,12 @@ public sealed class BeverParser
             return new TransitionClauseSyntax(text["Transition".Length..].Trim(), span);
         }
 
-        diagnostics.Report("BEV0009", DiagnosticSeverity.Error, Unsupported(text, "action member", "By, OrderBy, SearchBy, or Transition"), span);
+        if (text == "When" || text.StartsWith("When ", StringComparison.Ordinal))
+        {
+            return new WhenClauseSyntax(text["When".Length..].Trim(), [], span);
+        }
+
+        diagnostics.Report("BEV0009", DiagnosticSeverity.Error, Unsupported(text, "action member", "By, When, OrderBy, SearchBy, or Transition"), span);
         return new UnknownActionMemberSyntax(text, span);
     }
 

@@ -84,10 +84,10 @@ public sealed class RuleCompilerTests
     [InlineData("Rule Owner = Reason \"m\"", "'Owner = Reason' compares fields of different types.")]
     [InlineData("Rule Amount = Reason \"m\"", "'Amount = Reason' compares fields of different types.")]
     [InlineData("Rule Owner = \"x\" \"m\"", "Relationship field 'Owner' can only be compared with Null.")]
-    [InlineData("Rule Amount > 0 Reason != Null \"m\"", "Unexpected 'Reason' in rule.")]
+    [InlineData("Rule Amount > 0 Reason != Null \"m\"", "Unexpected 'Reason' in the condition.")]
     [InlineData("Rule (Amount > 0 \"m\"", "The rule condition is incomplete.")]
     [InlineData("Rule Amount > \"m", "A rule needs a condition and a quoted message")]
-    [InlineData("Rule Amount ~ 0 \"m\"", "Unexpected '~' in rule.")]
+    [InlineData("Rule Amount ~ 0 \"m\"", "Unexpected '~' in the condition.")]
     [InlineData("Rule Status In Draft \"m\"", "'In' needs a list of values")]
     [InlineData("Rule Status In (Draft Approved) \"m\"", "Separate the values of 'In' with commas")]
     [InlineData("Rule Status In (Draft, Null) \"m\"", "'In' lists values of 'Status', not 'Null'.")]
@@ -105,7 +105,7 @@ public sealed class RuleCompilerTests
 
     [Theory]
     [InlineData("Rule /Amount > 0 \"m\"", "BEV3010")]
-    [InlineData("Rule Owner/Email != Null \"m\"", "BEV3031")]
+    [InlineData("Rule Owner/Email != Null \"m\"", "BEV3038")]
     public void ReportsFieldPathsWithTheUsualDiagnostics(string rule, string code)
     {
         var result = Compile($"    {rule}\n");
