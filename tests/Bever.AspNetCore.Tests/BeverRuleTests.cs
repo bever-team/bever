@@ -65,6 +65,12 @@ public sealed class BeverRuleTests
         Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, tooLow.StatusCode);
         Assert.Equal(HttpStatusCode.OK, rejectedWithReason.StatusCode);
+
+        // An option's integer means the option before any rule reads it, and is stored as its name.
+        var reset = await client.PatchAsJsonAsync(route, new JsonObject { ["reason"] = null, ["status"] = 2 });
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        Assert.Equal("Approved", (await reset.Content.ReadFromJsonAsync<JsonObject>())!["status"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync(route, new JsonObject { ["status"] = 3 })).StatusCode);
     }
 
     private static JsonObject Valid() => new()
@@ -96,7 +102,7 @@ public sealed class BeverRuleTests
                     Fields =
                     [
                         Field("Amount", "Money"), Field("Reason", "Text", nullable: true), Field("Minimum", "Int", nullable: true), Field("Maximum", "Int", nullable: true), Field("Due", "Date", nullable: true),
-                        new FieldModel { Name = "Status", Type = new FieldTypeModel { Kind = "Enum", Options = [new EnumOptionModel("Draft", null), new EnumOptionModel("Approved", null), new EnumOptionModel("Rejected", null)] } }
+                        new FieldModel { Name = "Status", Type = new FieldTypeModel { Kind = "Enum", Options = [new EnumOptionModel("Draft", 1), new EnumOptionModel("Approved", 2), new EnumOptionModel("Rejected", 3)] } }
                     ],
                     Rules =
                     [

@@ -137,7 +137,8 @@ internal static class BeverModelValidator
                     "Primitive" => SupportedPrimitiveTypes.Contains(field.Type.Name ?? string.Empty),
                     "Enum" => field.Type.Options is { Count: > 0 },
                     "State" => field.Type.Options is { Count: > 0 } options && !field.Type.Nullable && field.Type.Name is null &&
-                        options.All(option => option.Value is null && option.Name.Length > 0 && char.IsAsciiLetter(option.Name[0]) && option.Name.All(char.IsAsciiLetterOrDigit)) &&
+                        options.All(option => option.Value is null && option.Name.Length > 0 && char.IsAsciiLetter(option.Name[0]) && option.Name.All(char.IsAsciiLetterOrDigit) &&
+                            option.Name is not ("Null" or "Today" or "Now" or "True" or "False" or "And" or "Or" or "Not" or "In")) &&
                         options.Select(option => option.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == options.Count &&
                         field.DefaultValue is { Kind: "Identifier" } initial && options.Any(option => option.Name == initial.Value?.ToString()),
                     "Relationship" => true,
@@ -235,7 +236,51 @@ internal static class BeverModelValidator
                 Fail(modelPath, operandPath, $"unsupported rule value '{operand.Kind}'");
             }
         }
+
+        if (expression.Kind is "Compare" or "In" && !ComparisonFits(expression, model, entity))
+        {
+            Fail(modelPath, path, "the comparison does not fit the type of the field it compares");
+        }
     }
+
+    // The compiler's comparison rules: ordering only for numbers, dates, and times; relationships only against Null;
+    // values of the compared field's kind (an enum or state value must be one of its options).
+    private static bool ComparisonFits(ExpressionModel expression, BeverModel model, EntityModel entity)
+    {
+        var compared = BeverPaths.Field(model, entity, expression.Operands.First(operand => operand.Kind == "Field").Path!.Segments)!;
+        var category = Category(compared.Type!);
+        if (expression.Operator is "<" or "<=" or ">" or ">=" && category is not ("Number" or "Date" or "DateTime" or "Time"))
+        {
+            return false;
+        }
+
+        return expression.Operands.All(operand => operand.Kind switch
+        {
+            "Field" => BeverPaths.Field(model, entity, operand.Path!.Segments) is { Type: { } type } && Category(type) == category && category != "Relationship" ||
+                ReferenceEquals(BeverPaths.Field(model, entity, operand.Path!.Segments), compared),
+            "Null" => true,
+            "Today" => category == "Date",
+            "Now" => category == "DateTime",
+            "Literal" => category switch
+            {
+                "Number" => operand.Literal!.Kind is "Integer" or "Decimal",
+                "Boolean" => operand.Literal!.Kind == "Boolean",
+                "Option" => operand.Literal!.Kind == "Identifier" && compared.Type!.Options.Any(option => option.Name == operand.Literal.Value?.ToString()),
+                "Relationship" => false,
+                _ => operand.Literal!.Kind == "Text"
+            },
+            _ => false
+        });
+    }
+
+    private static string Category(FieldTypeModel type) => (type.Kind, type.Name) switch
+    {
+        ("Primitive", "Int" or "Decimal" or "Money") => "Number",
+        ("Primitive", "Text" or "Email" or "Phone" or "Url") => "Text",
+        ("Primitive", { } name) => name,
+        ("Enum" or "State", _) => "Option",
+        (var kind, _) => kind
+    };
 
     // A relationship in an effective Create/Update projection must resolve to a picker, or no one could fill it in.
     private static void ValidatePickableForms(BeverModel model, string modelPath)

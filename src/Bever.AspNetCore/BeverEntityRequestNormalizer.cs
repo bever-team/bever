@@ -17,11 +17,15 @@ internal sealed class BeverEntityRequestNormalizer
                 ? GetRequestFieldName(field)
                 : property.Key;
 
-            // Valid values get their canonical stored form (UTC date-times); invalid ones are left for the validator.
+            // Valid values get their canonical stored form (UTC date-times, enum option names for their integers), before
+            // rules, conditions, and providers see them; invalid ones are left for the validator.
             normalized[name] = field?.Type is { Kind: "Primitive", Name: { } typeName } && property.Value is JsonValue value &&
                 value.TryGetValue<string>(out var text) && BeverValueFormats.IsValid(typeName, text)
                 ? JsonValue.Create(BeverValueFormats.Normalize(typeName, text))
-                : property.Value?.DeepClone();
+                : field?.Type is { Kind: "Enum" } enumType && property.Value is JsonValue number && number.TryGetValue<int>(out var integer) &&
+                    enumType.Options.FirstOrDefault(option => option.Value is not null && Convert.ToInt32(option.Value is JsonElement element ? element.GetInt32() : option.Value, System.Globalization.CultureInfo.InvariantCulture) == integer) is { } option
+                    ? JsonValue.Create(option.Name)
+                    : property.Value?.DeepClone();
         }
 
         if (operation == BeverEntityRequestOperation.Create)

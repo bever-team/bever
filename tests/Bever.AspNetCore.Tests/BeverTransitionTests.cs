@@ -172,8 +172,13 @@ public sealed class BeverTransitionTests
         badOrder.Actions.Single(action => action.Verb == "Read").OrderBy = new OrderByModel(new ReferencePathModel(["Title", "Name"]), "Asc");
         var named = Copy();
         named.Actions.Single(action => action.Name == "Submit").Name = "Transition";
+        var textOrder = Copy();
+        textOrder.Entities[0].Rules[0].Condition!.Operands[0] = new ExpressionModel("Compare", "<", [Field("Title"), new ExpressionModel("Literal", literal: new LiteralValueModel("Text", "M"))]);
+        var keywordState = Copy();
+        var status = keywordState.Entities[0].Fields.Single(field => field.Name == "Status").Type!;
+        status.Options[^1] = new EnumOptionModel("Null", null);
 
-        foreach (var model in new[] { typedState, nullOrder, badOrder, named })
+        foreach (var model in new[] { typedState, nullOrder, badOrder, named, textOrder, keywordState })
         {
             Assert.Throws<InvalidOperationException>(() => new BeverRuntime(model));
         }
