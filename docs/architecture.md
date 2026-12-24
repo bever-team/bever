@@ -1,9 +1,10 @@
 # Architecture
 
-This document is for contributors. The user documentation lives at [bever.dev](https://bever.dev); its [language](https://bever.dev/reference/language), [semantic model](https://bever.dev/reference/semantic-model), and [HTTP API](https://bever.dev/reference/http-api) references are the public contract. Two companion documents go deeper:
+This document is for contributors. The user documentation lives at [bever.dev](https://bever.dev); its [language](https://bever.dev/reference/language), [semantic model](https://bever.dev/reference/semantic-model), and [HTTP API](https://bever.dev/reference/http-api) references are the public contract. Three companion documents go deeper:
 
 - [runtime.md](runtime.md): how `Bever.AspNetCore` authorizes, looks up, labels, and signs in.
 - [migrations.md](migrations.md): schema projection, migration artifacts, hashes, and SQLite storage.
+- [decisions.md](decisions.md): what was decided, why, and what was rejected.
 
 ## Principles
 

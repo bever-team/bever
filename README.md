@@ -79,7 +79,7 @@ dotnet pack -c Release -o artifacts/packages
 
 ## Status
 
-Bever is pre-1.0. The language and the semantic model may change between minor versions; the [roadmap](https://bever.dev/roadmap) lists what is planned.
+Bever is pre-1.0. The language and the semantic model may change between minor versions; the [roadmap](https://bever.dev/roadmap) shows what is planned.
 
 ## License
 

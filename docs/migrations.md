@@ -41,7 +41,7 @@ Hashes chain migrations: each migration starts at the hash the previous one ende
 
 ## Operations and risk
 
-`SchemaDiffer` compares two schemas by name. Names are identity: a renamed entity or field is a drop plus an add. Explicit renames are on the roadmap.
+`SchemaDiffer` compares two schemas by name. Names are identity: a renamed entity or field is a drop plus an add. Explicit renames are not supported yet ([#23](https://github.com/bever-team/bever/issues/23)).
 
 | Operation | Risk |
 | --- | --- |
